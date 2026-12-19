@@ -27,6 +27,8 @@ func init() {
 	reg("Range", opRange)
 	reg("Split", opSplit)
 	reg("Tile", opTile)
+	reg("DepthToSpace", opDepthToSpace)
+	reg("SpaceToDepth", opSpaceToDepth)
 }
 
 func opConstant(n *node, in []*Tensor) ([]*Tensor, error) {
@@ -560,4 +562,41 @@ func opTile(n *node, in []*Tensor) ([]*Tensor, error) {
 		out = concat(parts, ax)
 	}
 	return []*Tensor{out}, nil
+}
+
+// opDepthToSpace moves channel blocks into blocksize×blocksize spatial
+// tiles, in DCR (default) or CRD order.
+func opDepthToSpace(n *node, in []*Tensor) ([]*Tensor, error) {
+	x := in[0]
+	if len(x.Shape) != 4 {
+		return nil, fmt.Errorf("DepthToSpace: want rank 4, got %v", x.Shape)
+	}
+	b := int(n.attrInt("blocksize", 0))
+	N, C, H, W := x.Shape[0], x.Shape[1], x.Shape[2], x.Shape[3]
+	if b <= 0 || C%(b*b) != 0 {
+		return nil, fmt.Errorf("DepthToSpace: %d channels not divisible by blocksize² (%d)", C, b)
+	}
+	c := C / (b * b)
+	var t *Tensor
+	if n.attrString("mode", "DCR") == "CRD" {
+		t = transpose(x.Reshaped(N, c, b, b, H, W), []int{0, 1, 4, 2, 5, 3})
+	} else {
+		t = transpose(x.Reshaped(N, b, b, c, H, W), []int{0, 3, 4, 1, 5, 2})
+	}
+	return []*Tensor{t.Reshaped(N, c, H*b, W*b)}, nil
+}
+
+// opSpaceToDepth is the inverse of DepthToSpace in DCR order.
+func opSpaceToDepth(n *node, in []*Tensor) ([]*Tensor, error) {
+	x := in[0]
+	if len(x.Shape) != 4 {
+		return nil, fmt.Errorf("SpaceToDepth: want rank 4, got %v", x.Shape)
+	}
+	b := int(n.attrInt("blocksize", 0))
+	N, C, H, W := x.Shape[0], x.Shape[1], x.Shape[2], x.Shape[3]
+	if b <= 0 || H%b != 0 || W%b != 0 {
+		return nil, fmt.Errorf("SpaceToDepth: %dx%d not divisible by blocksize %d", H, W, b)
+	}
+	t := transpose(x.Reshaped(N, C, H/b, b, W/b, b), []int{0, 3, 5, 1, 2, 4})
+	return []*Tensor{t.Reshaped(N, C*b*b, H/b, W/b)}, nil
 }

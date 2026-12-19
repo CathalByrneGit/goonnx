@@ -28,6 +28,7 @@ const (
 	opGreaterEq
 	opAnd
 	opOr
+	opXor
 )
 
 func (o binOp) isCompare() bool { return o >= opEqual }
@@ -36,7 +37,7 @@ func init() {
 	for name, op := range map[string]binOp{
 		"Add": opAdd, "Sub": opSub, "Mul": opMul, "Div": opDiv, "Pow": opPow,
 		"Mod": opMod, "Equal": opEqual, "Less": opLess, "Greater": opGreater,
-		"LessOrEqual": opLessEq, "GreaterOrEqual": opGreaterEq, "And": opAnd, "Or": opOr,
+		"LessOrEqual": opLessEq, "GreaterOrEqual": opGreaterEq, "And": opAnd, "Or": opOr, "Xor": opXor,
 	} {
 		op := op
 		reg(name, func(n *node, in []*Tensor) ([]*Tensor, error) {
@@ -174,6 +175,9 @@ func init() {
 		})
 	}
 	reg("Clip", func(n *node, in []*Tensor) ([]*Tensor, error) {
+		if in[0].DType != Float32 && n.opset >= 11 {
+			return []*Tensor{clipInt(in)}, nil
+		}
 		lo, hi := float32(math.Inf(-1)), float32(math.Inf(1))
 		if n.opset < 11 {
 			lo, hi = n.attrFloat("min", lo), n.attrFloat("max", hi)
@@ -203,6 +207,24 @@ func init() {
 		}
 		return []*Tensor{neg}, nil
 	})
+}
+
+// clipInt clips integer tensors, keeping their type (opset 11+ allows
+// integer Clip; bounds are inputs of the same type).
+func clipInt(in []*Tensor) *Tensor {
+	lo, hi := int64(math.MinInt64), int64(math.MaxInt64)
+	if len(in) > 1 && in[1] != nil && len(in[1].I) > 0 {
+		lo = in[1].I[0]
+	}
+	if len(in) > 2 && in[2] != nil && len(in[2].I) > 0 {
+		hi = in[2].I[0]
+	}
+	out := NewInt(in[0].Shape...)
+	out.DType = in[0].DType
+	for i, v := range in[0].I {
+		out.I[i] = min(max(v, lo), hi)
+	}
+	return out
 }
 
 func relu(x float32) float32 {
@@ -376,6 +398,8 @@ func cmpF(op binOp, x, y float32) bool {
 		return x != 0 && y != 0
 	case opOr:
 		return x != 0 || y != 0
+	case opXor:
+		return (x != 0) != (y != 0)
 	}
 	return false
 }
@@ -428,6 +452,8 @@ func binI(op binOp, x, y int64) int64 {
 		return b2i(x != 0 && y != 0)
 	case opOr:
 		return b2i(x != 0 || y != 0)
+	case opXor:
+		return b2i((x != 0) != (y != 0))
 	}
 	return 0
 }
