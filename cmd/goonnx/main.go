@@ -90,6 +90,18 @@ func cmdInfo(args []string) error {
 		return err
 	}
 	fmt.Printf("model:     %s\nproducer:  %s\nir:        %d\nopsets:    %v\nparams:    %d\n", path, mi.Producer, mi.IRVersion, mi.Opsets, mi.Params)
+	keys := make([]string, 0, len(mi.Metadata))
+	for k := range mi.Metadata {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := strings.ReplaceAll(mi.Metadata[k], "\n", "⏎")
+		if r := []rune(v); len(r) > 60 {
+			v = string(r[:60]) + fmt.Sprintf("… (%d chars)", len(r))
+		}
+		fmt.Printf("meta:      %s = %s\n", k, v)
+	}
 	fmt.Println("inputs:")
 	for _, in := range mi.Inputs {
 		fmt.Printf("  %-24s %-8s %s\n", in.Name, onnx.ElemTypeName(in.ElemType), in.ShapeString())

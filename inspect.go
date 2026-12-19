@@ -15,6 +15,7 @@ type ModelInfo struct {
 	OpCounts    map[string]int
 	Unsupported []string // op types this runtime cannot execute
 	Params      int      // number of weight values (initializers + constants)
+	Metadata    map[string]string
 }
 
 // Supported reports whether every operator in the model is implemented.
@@ -36,7 +37,7 @@ func Inspect(b []byte) (*ModelInfo, error) {
 		return nil, err
 	}
 	g := mp.Graph
-	mi := &ModelInfo{Producer: mp.ProducerName, IRVersion: mp.IRVersion, Opsets: mp.Opsets, OpCounts: map[string]int{}}
+	mi := &ModelInfo{Producer: mp.ProducerName, IRVersion: mp.IRVersion, Opsets: mp.Opsets, OpCounts: map[string]int{}, Metadata: mp.Metadata}
 	inits := map[string]bool{}
 	for _, t := range g.Initializers {
 		inits[t.Name] = true

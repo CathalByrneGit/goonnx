@@ -37,6 +37,7 @@ type modelProto struct {
 	ProducerName string
 	Opsets       map[string]int64
 	Graph        *graphProto
+	Metadata     map[string]string
 }
 
 type graphProto struct {
@@ -238,6 +239,27 @@ func parseModel(b []byte) (*modelProto, error) {
 				dom = ""
 			}
 			m.Opsets[dom] = ver
+			return n, err
+		case 14: // metadata_props: StringStringEntryProto
+			v, n, err := bytesField(b)
+			if err != nil {
+				return 0, err
+			}
+			var key, val string
+			err = walk(v, func(num protowire.Number, typ protowire.Type, b []byte) (int, error) {
+				s, n, err := bytesField(b)
+				switch num {
+				case 1:
+					key = string(s)
+				case 2:
+					val = string(s)
+				}
+				return n, err
+			})
+			if m.Metadata == nil {
+				m.Metadata = map[string]string{}
+			}
+			m.Metadata[key] = val
 			return n, err
 		}
 		return 0, nil

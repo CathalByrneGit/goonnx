@@ -52,6 +52,9 @@ type Model struct {
 	Opset    int64
 	Inputs   []IOInfo
 	Outputs  []IOInfo
+	// Metadata holds the model's metadata_props, e.g. the character set of
+	// an OCR model ("character").
+	Metadata map[string]string
 
 	nodes    []*node
 	consts   map[string]*Tensor
@@ -91,6 +94,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 	m := &Model{
 		Producer: mp.ProducerName,
 		Opset:    mp.Opsets[""],
+		Metadata: mp.Metadata,
 		consts:   map[string]*Tensor{},
 		outNames: map[string]bool{},
 	}
