@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	onnx "github.com/ocrkit/goonnx"
+	onnx "github.com/CathalByrneGit/goonnx"
 )
 
 const usage = `goonnx - pure-Go ONNX runtime

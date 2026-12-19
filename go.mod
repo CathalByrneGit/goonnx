@@ -1,4 +1,4 @@
-module github.com/ocrkit/goonnx
+module github.com/CathalByrneGit/goonnx
 
 go 1.24.0
 
