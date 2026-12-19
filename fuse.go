@@ -1,0 +1,265 @@
+package goonnx
+
+import (
+	"fmt"
+	"math"
+)
+
+// fuse applies graph-level optimisations:
+//   - Conv followed by BatchNormalization -> Conv with folded weights
+//   - Conv followed by an elementwise activation -> Conv with fused activation
+func (m *Model) fuse() {
+	for changed := true; changed; {
+		changed = m.fuseConvBN() || m.fuseConvAct()
+	}
+}
+
+func (m *Model) producerIndex() map[string]int {
+	p := map[string]int{}
+	for i, n := range m.nodes {
+		for _, o := range n.outputs {
+			p[o] = i
+		}
+	}
+	return p
+}
+
+func (m *Model) removeNode(i int) {
+	m.nodes = append(m.nodes[:i], m.nodes[i+1:]...)
+}
+
+func (m *Model) fuseConvBN() bool {
+	cons := m.consumers()
+	prod := m.producerIndex()
+	for bi, bn := range m.nodes {
+		if bn.opType != "BatchNormalization" || len(bn.outputs) != 1 && bn.outputs[1] != "" {
+			continue
+		}
+		ci, ok := prod[bn.inputs[0]]
+		if !ok {
+			continue
+		}
+		conv := m.nodes[ci]
+		if conv.opType != "Conv" || cons[conv.outputs[0]] != 1 || conv.aux != nil {
+			continue
+		}
+		w, ok := m.consts[conv.inputs[1]]
+		if !ok {
+			continue
+		}
+		var params [4]*Tensor
+		allConst := true
+		for k := 0; k < 4; k++ {
+			if params[k], ok = m.consts[bn.inputs[k+1]]; !ok {
+				allConst = false
+			}
+		}
+		if !allConst {
+			continue
+		}
+		scale, beta, mean, vr := params[0].F, params[1].F, params[2].F, params[3].F
+		eps := bn.attrFloat("epsilon", 1e-5)
+		M := w.Shape[0]
+		per := w.Len() / M
+		nw := w.Clone()
+		nb := make([]float32, M)
+		var oldB []float32
+		if len(conv.inputs) > 2 && conv.inputs[2] != "" {
+			oldB = m.consts[conv.inputs[2]].F
+		}
+		for o := 0; o < M; o++ {
+			s := scale[o] / float32(math.Sqrt(float64(vr[o]+eps)))
+			for i := o * per; i < (o+1)*per; i++ {
+				nw.F[i] *= s
+			}
+			b := float32(0)
+			if oldB != nil {
+				b = oldB[o]
+			}
+			nb[o] = (b-mean[o])*s + beta[o]
+		}
+		wName := conv.outputs[0] + "::fused_w"
+		bName := conv.outputs[0] + "::fused_b"
+		m.consts[wName] = nw
+		m.consts[bName] = FromFloats(nb, M)
+		conv.inputs = []string{conv.inputs[0], wName, bName}
+		conv.outputs = []string{bn.outputs[0]}
+		m.removeNode(bi)
+		return true
+	}
+	return false
+}
+
+// constChannelVec returns the per-channel (or scalar) values of a constant
+// that broadcasts against a conv output [N,M,H,W] only along the channel axis.
+func constChannelVec(t *Tensor, M int) ([]float32, bool) {
+	if t == nil || t.DType != Float32 {
+		return nil, false
+	}
+	if t.Len() == 1 {
+		return t.F, true
+	}
+	if t.Len() != M {
+		return nil, false
+	}
+	// accept [M,1,1], [1,M,1,1]
+	sh := t.Shape
+	for len(sh) > 0 && sh[0] == 1 && len(sh) > 3 {
+		sh = sh[1:]
+	}
+	if len(sh) == 3 && sh[0] == M && sh[1] == 1 && sh[2] == 1 {
+		return t.F, true
+	}
+	return nil, false
+}
+
+func (m *Model) fuseConvAct() bool {
+	cons := m.consumers()
+	prod := m.producerIndex()
+	for ai, an := range m.nodes {
+		var act activation
+		var isAct bool
+		switch an.opType {
+		case "Relu":
+			act, isAct = activation{kind: actRelu}, true
+		case "Sigmoid":
+			act, isAct = activation{kind: actSigmoid}, true
+		case "HardSwish":
+			act, isAct = activation{kind: actHardSwish}, true
+		case "HardSigmoid":
+			act, isAct = activation{kind: actHardSigmoid, a: an.attrFloat("alpha", 0.2), b: an.attrFloat("beta", 0.5)}, true
+		case "LeakyRelu":
+			act, isAct = activation{kind: actLeakyRelu, a: an.attrFloat("alpha", 0.01)}, true
+		case "Clip":
+			lo, hi := float32(math.Inf(-1)), float32(math.Inf(1))
+			if an.opset < 11 {
+				lo, hi = an.attrFloat("min", lo), an.attrFloat("max", hi)
+			} else {
+				ok := true
+				if len(an.inputs) > 1 && an.inputs[1] != "" {
+					t, c := m.consts[an.inputs[1]]
+					ok = ok && c
+					if c {
+						lo = t.AsFloat()[0]
+					}
+				}
+				if len(an.inputs) > 2 && an.inputs[2] != "" {
+					t, c := m.consts[an.inputs[2]]
+					ok = ok && c
+					if c {
+						hi = t.AsFloat()[0]
+					}
+				}
+				if !ok {
+					continue
+				}
+			}
+			act, isAct = activation{kind: actClip, a: lo, b: hi}, true
+		case "Add", "Mul", "Sub", "Div":
+		default:
+			continue
+		}
+		// locate the conv input
+		convIn, constIn := -1, -1
+		for k, in := range an.inputs {
+			if pi, ok := prod[in]; ok && m.nodes[pi].opType == "Conv" && cons[in] == 1 {
+				convIn = k
+			} else if _, ok := m.consts[in]; ok {
+				constIn = k
+			}
+		}
+		if convIn < 0 || (!isAct && constIn < 0) {
+			continue
+		}
+		conv := m.nodes[prod[an.inputs[convIn]]]
+		w, ok := m.consts[conv.inputs[1]]
+		if !ok {
+			continue
+		}
+		M := w.Shape[0]
+		aux, _ := conv.aux.(*convAux)
+		if aux == nil {
+			aux = &convAux{}
+		}
+		if isAct {
+			aux.steps = append(aux.steps, epiStep{act: act})
+		} else {
+			vec, ok := constChannelVec(m.consts[an.inputs[constIn]], M)
+			if !ok {
+				continue
+			}
+			scale, shift := []float32{1}, []float32{0}
+			switch an.opType {
+			case "Add":
+				shift = vec
+			case "Mul":
+				scale = vec
+			case "Sub":
+				if convIn != 0 {
+					continue // c - conv: skip (rare)
+				}
+				shift = make([]float32, len(vec))
+				for i, v := range vec {
+					shift[i] = -v
+				}
+			case "Div":
+				if convIn != 0 {
+					continue
+				}
+				scale = make([]float32, len(vec))
+				for i, v := range vec {
+					scale[i] = 1 / v
+				}
+			}
+			if len(aux.steps) == 0 {
+				m.foldAffineIntoConv(conv, scale, shift)
+			} else if last := &aux.steps[len(aux.steps)-1]; last.act.kind == actNone {
+				last.compose(scale, shift, M)
+			} else {
+				st := epiStep{}
+				st.compose(scale, shift, M)
+				aux.steps = append(aux.steps, st)
+			}
+		}
+		if len(aux.steps) > 0 {
+			conv.aux = aux
+		}
+		conv.outputs = []string{an.outputs[0]}
+		m.removeNode(ai)
+		return true
+	}
+	return false
+}
+
+// foldAffineIntoConv rewrites W' = W*scale, b' = b*scale + shift.
+func (m *Model) foldAffineIntoConv(conv *node, scale, shift []float32) {
+	w := m.consts[conv.inputs[1]]
+	M := w.Shape[0]
+	per := w.Len() / M
+	nw := w.Clone()
+	nb := make([]float32, M)
+	if len(conv.inputs) > 2 && conv.inputs[2] != "" {
+		copy(nb, m.consts[conv.inputs[2]].F)
+	}
+	at := func(v []float32, i int) float32 {
+		if len(v) == 1 {
+			return v[0]
+		}
+		return v[i]
+	}
+	for o := 0; o < M; o++ {
+		s := at(scale, o)
+		if s != 1 {
+			for i := o * per; i < (o+1)*per; i++ {
+				nw.F[i] *= s
+			}
+		}
+		nb[o] = nb[o]*s + at(shift, o)
+	}
+	m.fuseSeq++
+	wName := fmt.Sprintf("%s::w%d", conv.outputs[0], m.fuseSeq)
+	bName := fmt.Sprintf("%s::b%d", conv.outputs[0], m.fuseSeq)
+	m.consts[wName] = nw
+	m.consts[bName] = FromFloats(nb, M)
+	conv.inputs = []string{conv.inputs[0], wName, bName}
+}

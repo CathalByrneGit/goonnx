@@ -1,0 +1,377 @@
+package goonnx
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+)
+
+// IOInfo describes a graph input or output as declared by the model.
+type IOInfo struct {
+	Name     string
+	ElemType int64
+	Dims     []Dim
+}
+
+func (io IOInfo) ShapeString() string {
+	parts := make([]string, len(io.Dims))
+	for i, d := range io.Dims {
+		if d.Param != "" {
+			parts[i] = d.Param
+		} else if d.Value == 0 {
+			parts[i] = "?"
+		} else {
+			parts[i] = fmt.Sprint(d.Value)
+		}
+	}
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+type node struct {
+	name    string
+	opType  string
+	domain  string
+	inputs  []string
+	outputs []string
+	attrs   map[string]*attrProto
+	fn      opFunc
+	opset   int64
+	// cache for op-specific precomputation (e.g. packed weights); set at load.
+	aux any
+}
+
+type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
+
+// Model is a loaded, optimised ONNX graph. It is immutable after loading and
+// safe for concurrent Run calls.
+type Model struct {
+	Producer string
+	Opset    int64
+	Inputs   []IOInfo
+	Outputs  []IOInfo
+
+	nodes    []*node
+	consts   map[string]*Tensor
+	lastUse  map[string]int
+	outNames map[string]bool
+	fuseSeq  int
+}
+
+// Options control model loading.
+type Options struct {
+	// DisableOptimizations turns off constant folding and operator fusion.
+	DisableOptimizations bool
+}
+
+// LoadFile reads and prepares an ONNX model from disk.
+func LoadFile(path string, opts ...Options) (*Model, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return load(b, filepath.Dir(path), opts...)
+}
+
+// Load prepares an ONNX model from bytes. External data is not supported for
+// in-memory models.
+func Load(b []byte, opts ...Options) (*Model, error) { return load(b, ".", opts...) }
+
+func load(b []byte, dir string, opts ...Options) (*Model, error) {
+	var opt Options
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	mp, err := parseModel(b)
+	if err != nil {
+		return nil, fmt.Errorf("onnx: parse: %w", err)
+	}
+	m := &Model{
+		Producer: mp.ProducerName,
+		Opset:    mp.Opsets[""],
+		consts:   map[string]*Tensor{},
+		outNames: map[string]bool{},
+	}
+	if m.Opset == 0 {
+		m.Opset = 13
+	}
+	g := mp.Graph
+	for _, init := range g.Initializers {
+		t, err := init.toTensor(dir)
+		if err != nil {
+			return nil, err
+		}
+		m.consts[init.Name] = t
+	}
+	for _, in := range g.Inputs {
+		if _, isInit := m.consts[in.Name]; isInit {
+			continue
+		}
+		m.Inputs = append(m.Inputs, IOInfo{in.Name, in.ElemType, in.Dims})
+	}
+	for _, out := range g.Outputs {
+		m.Outputs = append(m.Outputs, IOInfo{out.Name, out.ElemType, out.Dims})
+		m.outNames[out.Name] = true
+	}
+	var missing []string
+	for _, np := range g.Nodes {
+		if np.Domain != "" && np.Domain != "ai.onnx" {
+			missing = append(missing, np.Domain+"::"+np.OpType)
+			continue
+		}
+		fn, ok := registry[np.OpType]
+		if !ok {
+			missing = append(missing, np.OpType)
+			continue
+		}
+		m.nodes = append(m.nodes, &node{
+			name: np.Name, opType: np.OpType, domain: np.Domain,
+			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
+			fn: fn, opset: m.Opset,
+		})
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("onnx: unsupported operators: %s", strings.Join(uniq(missing), ", "))
+	}
+	if err := m.foldConstants(); err != nil {
+		return nil, err
+	}
+	if !opt.DisableOptimizations {
+		m.fuse()
+	}
+	m.prepare()
+	m.computeLastUse()
+	return m, nil
+}
+
+func uniq(s []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, x := range s {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// foldConstants evaluates every node whose inputs are all constant.
+func (m *Model) foldConstants() error {
+	kept := m.nodes[:0]
+	for _, n := range m.nodes {
+		allConst := true
+		for _, in := range n.inputs {
+			if in == "" {
+				continue
+			}
+			if _, ok := m.consts[in]; !ok {
+				allConst = false
+				break
+			}
+		}
+		if !allConst || m.anyOutputIsGraphOutput(n) {
+			kept = append(kept, n)
+			continue
+		}
+		ins := make([]*Tensor, len(n.inputs))
+		for i, in := range n.inputs {
+			if in != "" {
+				ins[i] = m.consts[in]
+			}
+		}
+		outs, err := n.fn(n, ins)
+		if err != nil {
+			return fmt.Errorf("onnx: constant folding %s (%s): %w", n.name, n.opType, err)
+		}
+		for i, o := range n.outputs {
+			if i < len(outs) && o != "" {
+				m.consts[o] = outs[i]
+			}
+		}
+	}
+	m.nodes = kept
+	return nil
+}
+
+func (m *Model) anyOutputIsGraphOutput(n *node) bool {
+	for _, o := range n.outputs {
+		if m.outNames[o] {
+			return true
+		}
+	}
+	return false
+}
+
+// prepare lets ops precompute data from constant inputs (e.g. weight packing).
+func (m *Model) prepare() {
+	for _, n := range m.nodes {
+		if p, ok := preparers[n.opType]; ok {
+			p(n, m.consts)
+		}
+	}
+}
+
+func (m *Model) computeLastUse() {
+	m.lastUse = map[string]int{}
+	for i, n := range m.nodes {
+		for _, in := range n.inputs {
+			m.lastUse[in] = i
+		}
+	}
+}
+
+// consumers counts how many nodes read each value.
+func (m *Model) consumers() map[string]int {
+	c := map[string]int{}
+	for _, n := range m.nodes {
+		for _, in := range n.inputs {
+			c[in]++
+		}
+	}
+	for o := range m.outNames {
+		c[o]++
+	}
+	return c
+}
+
+// NodeCount returns the number of executable nodes after optimisation.
+func (m *Model) NodeCount() int { return len(m.nodes) }
+
+// OpHistogram returns a count of op types in the optimised graph.
+func (m *Model) OpHistogram() map[string]int {
+	h := map[string]int{}
+	for _, n := range m.nodes {
+		h[n.opType]++
+	}
+	return h
+}
+
+// Profile, if non-nil, receives per-op-type cumulative durations.
+type Profile map[string]time.Duration
+
+// Run executes the graph. inputs maps input names to tensors. It returns all
+// graph outputs by name.
+func (m *Model) Run(inputs map[string]*Tensor) (map[string]*Tensor, error) {
+	return m.RunProfile(inputs, nil)
+}
+
+// RunProfile is Run with optional per-operator timing.
+func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]*Tensor, error) {
+	vals := make(map[string]*Tensor, len(m.nodes)*2)
+	for _, in := range m.Inputs {
+		t, ok := inputs[in.Name]
+		if !ok {
+			return nil, fmt.Errorf("onnx: missing input %q", in.Name)
+		}
+		vals[in.Name] = t
+	}
+	get := func(name string) *Tensor {
+		if t, ok := vals[name]; ok {
+			return t
+		}
+		return m.consts[name]
+	}
+	ins := make([]*Tensor, 0, 8)
+	for i, n := range m.nodes {
+		ins = ins[:0]
+		for _, name := range n.inputs {
+			if name == "" {
+				ins = append(ins, nil)
+				continue
+			}
+			t := get(name)
+			if t == nil {
+				return nil, fmt.Errorf("onnx: node %s (%s): input %q not available", n.name, n.opType, name)
+			}
+			ins = append(ins, t)
+		}
+		var start time.Time
+		if prof != nil {
+			start = time.Now()
+		}
+		outs, err := n.fn(n, ins)
+		if err != nil {
+			return nil, fmt.Errorf("onnx: node %s (%s): %w", n.name, n.opType, err)
+		}
+		if prof != nil {
+			prof[n.opType] += time.Since(start)
+		}
+		for j, o := range n.outputs {
+			if o != "" && j < len(outs) {
+				vals[o] = outs[j]
+			}
+		}
+		// release intermediates no longer needed
+		for _, name := range n.inputs {
+			if m.lastUse[name] == i && !m.outNames[name] {
+				delete(vals, name)
+			}
+		}
+	}
+	res := make(map[string]*Tensor, len(m.Outputs))
+	for _, o := range m.Outputs {
+		t := get(o.Name)
+		if t == nil {
+			return nil, fmt.Errorf("onnx: output %q not produced", o.Name)
+		}
+		res[o.Name] = t
+	}
+	return res, nil
+}
+
+// Version of the goonnx runtime.
+const Version = "0.1.0"
+
+// SupportedOps lists the operator types this runtime implements.
+func SupportedOps() []string {
+	var out []string
+	for k := range registry {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// attribute helpers
+
+func (n *node) attrInt(name string, def int64) int64 {
+	if a, ok := n.attrs[name]; ok {
+		return a.I
+	}
+	return def
+}
+
+func (n *node) attrFloat(name string, def float32) float32 {
+	if a, ok := n.attrs[name]; ok {
+		return a.F
+	}
+	return def
+}
+
+func (n *node) attrString(name, def string) string {
+	if a, ok := n.attrs[name]; ok {
+		return string(a.S)
+	}
+	return def
+}
+
+func (n *node) attrInts(name string) []int64 {
+	if a, ok := n.attrs[name]; ok {
+		return a.Ints
+	}
+	return nil
+}
+
+func (n *node) hasAttr(name string) bool { _, ok := n.attrs[name]; return ok }
+
+func toInts(v []int64) []int {
+	out := make([]int, len(v))
+	for i, x := range v {
+		out[i] = int(x)
+	}
+	return out
+}
