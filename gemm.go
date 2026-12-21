@@ -61,6 +61,15 @@ func parallelFor(n int, cost int, fn func(lo, hi int)) {
 	wg.Wait()
 }
 
+// pfor is parallelFor when par is set, else fn over the whole range.
+func pfor(par bool, n, cost int, fn func(lo, hi int)) {
+	if par {
+		parallelFor(n, cost, fn)
+	} else if n > 0 {
+		fn(0, n)
+	}
+}
+
 const (
 	gemmNC = 512 // column block (scalar path)
 	gemmKC = 256 // depth block (scalar path)
@@ -79,60 +88,119 @@ func sgemmSerial(M, N, K int, A, B, C []float32) {
 }
 
 func gemm(M, N, K int, A, B, C []float32, accumulate, par bool) {
+	gemmEpi(M, N, K, A, B, C, accumulate, par, nil)
+}
+
+// rowEpi is called on each finished segment C[i, j0:j0+len(c)] of a gemm's
+// output, while it is still in cache: a fused bias or activation.
+type rowEpi func(i, j0 int, c []float32)
+
+// gemmEpi is gemm with an optional epilogue. Without accumulate, C is
+// written without being read first, so it need not be cleared.
+func gemmEpi(M, N, K int, A, B, C []float32, accumulate, par bool, epi rowEpi) {
+	if M == 0 || N == 0 {
+		return
+	}
+	if K == 0 || M < 4 || N < panelW {
+		if !accumulate {
+			clear(C[:M*N])
+		}
+		if K > 0 {
+			gemmScalar(M, N, K, A, B, C, par)
+		}
+		if epi != nil {
+			for i := 0; i < M; i++ {
+				epi(i, 0, C[i*N:(i+1)*N])
+			}
+		}
+		return
+	}
+	kern := kern4x16
 	if !accumulate {
-		clear(C[:M*N])
-	}
-	if M == 0 || N == 0 || K == 0 {
-		return
-	}
-	if M < 4 || N < panelW {
-		gemmScalar(M, N, K, A, B, C, par)
-		return
+		kern = kern4x16Store
 	}
 	panels := (N + panelW - 1) / panelW
+	// For large outputs, panels are packed in groups of about 256 KB (they
+	// stay in L2), and each 4-row block of A is run across the whole group,
+	// so C is written in long contiguous runs rather than 64 bytes per row
+	// per panel, which thrashes the TLB when C's rows are far apart. With
+	// few rows and a modest N, one panel at a time keeps it in L1.
+	group := 1
+	if (M >= 512 && N >= 1024) || N >= 1<<16 {
+		group = max(1, (256<<10)/(K*panelW*4))
+	}
 	run := func(lo, hi int) {
-		bp := make([]float32, K*panelW)
+		bp := make([]float32, min(group, hi-lo)*K*panelW)
 		var tmp [4 * panelW]float32
-		for p := lo; p < hi; p++ {
-			j0 := p * panelW
-			w := min(panelW, N-j0)
-			// pack B[:, j0:j0+w] into k-major panel, zero padded
-			if w == panelW {
-				for k := 0; k < K; k++ {
-					copy(bp[k*panelW:k*panelW+panelW], B[k*N+j0:k*N+j0+panelW])
-				}
-			} else {
-				clear(bp)
-				for k := 0; k < K; k++ {
-					copy(bp[k*panelW:k*panelW+w], B[k*N+j0:k*N+j0+w])
+		for g0 := lo; g0 < hi; g0 += group {
+			g1 := min(g0+group, hi)
+			for p := g0; p < g1; p++ {
+				j0 := p * panelW
+				w := min(panelW, N-j0)
+				pb := bp[(p-g0)*K*panelW : (p-g0+1)*K*panelW]
+				// pack B[:, j0:j0+w] into a k-major panel, zero padded
+				if w == panelW {
+					for k := 0; k < K; k++ {
+						copy(pb[k*panelW:k*panelW+panelW], B[k*N+j0:k*N+j0+panelW])
+					}
+				} else {
+					clear(pb)
+					for k := 0; k < K; k++ {
+						copy(pb[k*panelW:k*panelW+w], B[k*N+j0:k*N+j0+w])
+					}
 				}
 			}
+			s0, s1 := g0*panelW, min(g1*panelW, N) // the group's columns
 			i := 0
 			for ; i+4 <= M; i += 4 {
-				if w == panelW {
-					kern4x16(K, A[i*K:], K, bp, C[i*N+j0:], N)
-				} else {
-					clear(tmp[:])
-					kern4x16(K, A[i*K:], K, bp, tmp[:], panelW)
+				for p := g0; p < g1; p++ {
+					j0 := p * panelW
+					w := min(panelW, N-j0)
+					pb := bp[(p-g0)*K*panelW : (p-g0+1)*K*panelW]
+					if w == panelW {
+						kern(K, A[i*K:], K, pb, C[i*N+j0:], N)
+						continue
+					}
+					kern4x16Store(K, A[i*K:], K, pb, tmp[:], panelW)
 					for r := 0; r < 4; r++ {
 						c := C[(i+r)*N+j0 : (i+r)*N+j0+w]
-						for j := range c {
-							c[j] += tmp[r*panelW+j]
+						if accumulate {
+							for j := range c {
+								c[j] += tmp[r*panelW+j]
+							}
+						} else {
+							copy(c, tmp[r*panelW:r*panelW+w])
 						}
+					}
+				}
+				if epi != nil {
+					for r := 0; r < 4; r++ {
+						epi(i+r, s0, C[(i+r)*N+s0:(i+r)*N+s1])
 					}
 				}
 			}
 			for ; i < M; i++ { // leftover rows
-				c := C[i*N+j0 : i*N+j0+w]
 				ar := A[i*K : i*K+K]
-				for k, a := range ar {
-					if a == 0 {
-						continue
+				if !accumulate {
+					clear(C[i*N+s0 : i*N+s1])
+				}
+				for p := g0; p < g1; p++ {
+					j0 := p * panelW
+					w := min(panelW, N-j0)
+					pb := bp[(p-g0)*K*panelW : (p-g0+1)*K*panelW]
+					c := C[i*N+j0 : i*N+j0+w]
+					for k, a := range ar {
+						if a == 0 {
+							continue
+						}
+						b := pb[k*panelW : k*panelW+w]
+						for j := range c {
+							c[j] += a * b[j]
+						}
 					}
-					b := bp[k*panelW : k*panelW+w]
-					for j := range c {
-						c[j] += a * b[j]
-					}
+				}
+				if epi != nil {
+					epi(i, s0, C[i*N+s0:i*N+s1])
 				}
 			}
 		}
@@ -164,6 +232,26 @@ func kern4x16Go(k int, a []float32, lda int, b []float32, c []float32, ldc int) 
 		for j := range cr {
 			cr[j] += acc[r][j]
 		}
+	}
+}
+
+// kern4x16StoreGo is kern4x16Go writing C[4,16] = A*Bp without reading C.
+func kern4x16StoreGo(k int, a []float32, lda int, b []float32, c []float32, ldc int) {
+	var acc [4][panelW]float32
+	a0, a1, a2, a3 := a[:k], a[lda:lda+k], a[2*lda:2*lda+k], a[3*lda:3*lda+k]
+	for kk := 0; kk < k; kk++ {
+		bv := (*[panelW]float32)(b[kk*panelW : kk*panelW+panelW])
+		x0, x1, x2, x3 := a0[kk], a1[kk], a2[kk], a3[kk]
+		for j := 0; j < panelW; j++ {
+			bj := bv[j]
+			acc[0][j] += x0 * bj
+			acc[1][j] += x1 * bj
+			acc[2][j] += x2 * bj
+			acc[3][j] += x3 * bj
+		}
+	}
+	for r := 0; r < 4; r++ {
+		copy(c[r*ldc:r*ldc+panelW], acc[r][:])
 	}
 }
 

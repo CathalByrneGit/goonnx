@@ -50,7 +50,7 @@ func TestReference(t *testing.T) {
 }
 
 func TestGemm(t *testing.T) {
-	for _, sz := range [][3]int{{1, 1, 1}, {4, 16, 3}, {5, 17, 9}, {37, 100, 61}, {64, 3000, 128}, {3, 40, 7}} {
+	for _, sz := range [][3]int{{1, 1, 1}, {4, 16, 3}, {5, 17, 9}, {37, 100, 61}, {64, 3000, 128}, {3, 40, 7}, {601, 1101, 37}, {515, 1040, 300}} {
 		M, N, K := sz[0], sz[1], sz[2]
 		A, B := make([]float32, M*K), make([]float32, K*N)
 		for i := range A {

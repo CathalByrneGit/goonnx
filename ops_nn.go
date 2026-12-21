@@ -239,37 +239,52 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 	spatial := p.OH * p.OW
 	inSz := p.C * p.H * p.W
 	outSz := p.M * spatial
-	for b := 0; b < p.N; b++ {
+	// bias + fused steps for one output channel, applied by each conv path
+	// to its output as soon as it is computed
+	var chanEpi func(m int, o []float32)
+	if bias != nil || len(steps) > 0 {
+		chanEpi = func(m int, o []float32) {
+			if bias != nil {
+				bv := bias[m]
+				for i := range o {
+					o[i] += bv
+				}
+			}
+			for i := range steps {
+				steps[i].apply(o, m)
+			}
+		}
+	}
+	item := func(b int, par bool) {
 		xb := x.F[b*inSz : (b+1)*inSz]
 		ob := out.F[b*outSz : (b+1)*outSz]
 		switch {
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
-			convDepthwise(p, xb, w.F, ob)
+			convDepthwise(p, xb, w.F, ob, par, chanEpi)
 		default:
-			convGemm(p, xb, w.F, ob)
+			convGemm(p, xb, w.F, ob, par, chanEpi)
 		}
-		// bias + activation, per output channel
-		parallelFor(p.M, spatial, func(lo, hi int) {
-			for m := lo; m < hi; m++ {
-				o := ob[m*spatial : (m+1)*spatial]
-				if bias != nil {
-					bv := bias[m]
-					for i := range o {
-						o[i] += bv
-					}
-				}
-				for i := range steps {
-					steps[i].apply(o, m)
-				}
+	}
+	if p.N >= threads() && p.N > 1 {
+		// A batch of at least one item per thread: run the items in
+		// parallel, each serially. One parallel region instead of a few
+		// per item; the arithmetic is the same.
+		parallelFor(p.N, outSz*max(1, p.C*p.KH*p.KW/p.group), func(lo, hi int) {
+			for b := lo; b < hi; b++ {
+				item(b, false)
 			}
 		})
+	} else {
+		for b := 0; b < p.N; b++ {
+			item(b, true)
+		}
 	}
 	return []*Tensor{out}, nil
 }
 
 const convColBlock = 1024
 
-func convGemm(p convParams, x, w, out []float32) {
+func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
 	Mg := p.M / p.group
 	K := p.Cg * p.KH * p.KW
@@ -278,15 +293,20 @@ func convGemm(p convParams, x, w, out []float32) {
 		wg := w[g*Mg*K : (g+1)*Mg*K]
 		xg := x[g*p.Cg*p.H*p.W : (g+1)*p.Cg*p.H*p.W]
 		og := out[g*Mg*spatial : (g+1)*Mg*spatial]
+		var epi rowEpi
+		if chanEpi != nil {
+			m0 := g * Mg
+			epi = func(i, _ int, c []float32) { chanEpi(m0+i, c) }
+		}
 		if pointwise {
-			sgemm(Mg, spatial, K, wg, xg, og, false)
+			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
 			continue
 		}
 		blocks := (spatial + convColBlock - 1) / convColBlock
-		if blocks < threads() {
+		if !par || blocks < threads() {
 			col := make([]float32, K*spatial)
 			im2col(p, xg, col, 0, spatial)
-			sgemm(Mg, spatial, K, wg, col, og, false)
+			gemmEpi(Mg, spatial, K, wg, col, og, false, par, epi)
 			continue
 		}
 		parallelFor(blocks, Mg*K*convColBlock/4, func(lo, hi int) {
@@ -299,7 +319,11 @@ func convGemm(p convParams, x, w, out []float32) {
 				im2col(p, xg, col[:K*nc], c0, c1)
 				sgemmSerial(Mg, nc, K, wg, col[:K*nc], tmp[:Mg*nc])
 				for m := 0; m < Mg; m++ {
-					copy(og[m*spatial+c0:m*spatial+c1], tmp[m*nc:(m+1)*nc])
+					o := og[m*spatial+c0 : m*spatial+c1]
+					copy(o, tmp[m*nc:(m+1)*nc])
+					if chanEpi != nil {
+						chanEpi(g*Mg+m, o)
+					}
 				}
 			}
 		})
@@ -353,9 +377,9 @@ func im2col(p convParams, x, col []float32, c0, c1 int) {
 	}
 }
 
-func convDepthwise(p convParams, x, w, out []float32) {
+func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
-	parallelFor(p.C, spatial*p.KH*p.KW, func(lo, hi int) {
+	pfor(par, p.C, spatial*p.KH*p.KW, func(lo, hi int) {
 		for c := lo; c < hi; c++ {
 			xc := x[c*p.H*p.W : (c+1)*p.H*p.W]
 			wc := w[c*p.KH*p.KW : (c+1)*p.KH*p.KW]
@@ -400,6 +424,9 @@ func convDepthwise(p convParams, x, w, out []float32) {
 						}
 					}
 				}
+			}
+			if chanEpi != nil {
+				chanEpi(c, oc)
 			}
 		}
 	})

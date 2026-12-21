@@ -20,11 +20,31 @@ func init() {
 }
 
 func opMatMul(n *node, in []*Tensor) ([]*Tensor, error) {
-	out, err := matmul(in[0], in[1])
-	return []*Tensor{out}, err
+	var bias []float32
+	if a, ok := n.aux.(*matmulAux); ok {
+		bias = a.bias
+	}
+	out, err := matmulBias(in[0], in[1], bias)
+	if err != nil {
+		return nil, err
+	}
+	return []*Tensor{out}, nil
 }
 
-func matmul(a, b *Tensor) (*Tensor, error) {
+func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil) }
+
+// matmulBias is matmul adding bias (over the last axis, nil for none) to each
+// output row as gemm finishes it.
+func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
+	var epi rowEpi
+	if bias != nil {
+		epi = func(_, j0 int, c []float32) {
+			bb := bias[j0 : j0+len(c)]
+			for j := range c {
+				c[j] = bb[j] + c[j]
+			}
+		}
+	}
 	as, bs := append([]int(nil), a.Shape...), append([]int(nil), b.Shape...)
 	af, bf := a.AsFloat(), b.AsFloat()
 	squeezeA, squeezeB := false, false
@@ -51,7 +71,7 @@ func matmul(a, b *Tensor) (*Tensor, error) {
 	nb := numel(batch)
 	if len(batchB) == 0 || numel(batchB) == 1 && len(batchA) >= len(batchB) && equalShape(batch, batchA) {
 		// fold A's batch into rows: one big GEMM
-		sgemm(nb*M, N, K, af, bf, out.F, false)
+		gemmEpi(nb*M, N, K, af, bf, out.F, false, true, epi)
 	} else {
 		sa, sb := bstrides(batchA, batch), bstrides(batchB, batch)
 		idx := make([]int, len(batch))
@@ -61,7 +81,7 @@ func matmul(a, b *Tensor) (*Tensor, error) {
 				ao += idx[d] * sa[d]
 				bo += idx[d] * sb[d]
 			}
-			sgemm(M, N, K, af[ao*M*K:(ao+1)*M*K], bf[bo*K*N:(bo+1)*K*N], out.F[i*M*N:(i+1)*M*N], false)
+			gemmEpi(M, N, K, af[ao*M*K:(ao+1)*M*K], bf[bo*K*N:(bo+1)*K*N], out.F[i*M*N:(i+1)*M*N], false, true, epi)
 			for d := len(batch) - 1; d >= 0; d-- {
 				idx[d]++
 				if idx[d] < batch[d] {
