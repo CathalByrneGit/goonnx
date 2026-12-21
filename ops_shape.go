@@ -190,7 +190,7 @@ func concat(parts []*Tensor, axis int) *Tensor {
 	inner := numel(shape[axis+1:])
 	var out *Tensor
 	if isF {
-		out = NewFloat(shape...)
+		out = newFloatZero(shape...)
 	} else {
 		out = NewInt(shape...)
 		out.DType = first.DType
@@ -239,7 +239,7 @@ func transpose(x *Tensor, perm []int) *Tensor {
 	}
 	var out *Tensor
 	if x.DType == Float32 {
-		out = NewFloat(shape...)
+		out = newFloatRaw(shape...) // every element written below
 	} else {
 		out = NewInt(shape...)
 		out.DType = x.DType
@@ -351,7 +351,7 @@ func opSlice(n *node, in []*Tensor) ([]*Tensor, error) {
 	}
 	var out *Tensor
 	if x.DType == Float32 {
-		out = NewFloat(shape...)
+		out = newFloatZero(shape...)
 	} else {
 		out = NewInt(shape...)
 		out.DType = x.DType
@@ -395,7 +395,7 @@ func opGather(n *node, in []*Tensor) ([]*Tensor, error) {
 	ax := x.Shape[axis]
 	var out *Tensor
 	if x.DType == Float32 {
-		out = NewFloat(shape...)
+		out = newFloatZero(shape...)
 	} else {
 		out = NewInt(shape...)
 		out.DType = x.DType
@@ -463,7 +463,7 @@ func opConstantOfShape(n *node, in []*Tensor) ([]*Tensor, error) {
 			return nil, err
 		}
 		if v.DType == Float32 {
-			out := NewFloat(shape...)
+			out := newFloatZero(shape...)
 			for i := range out.F {
 				out.F[i] = v.F[0]
 			}
@@ -476,7 +476,7 @@ func opConstantOfShape(n *node, in []*Tensor) ([]*Tensor, error) {
 		}
 		return []*Tensor{out}, nil
 	}
-	return []*Tensor{NewFloat(shape...)}, nil
+	return []*Tensor{newFloatZero(shape...)}, nil
 }
 
 func opExpand(n *node, in []*Tensor) ([]*Tensor, error) {
@@ -487,7 +487,7 @@ func opExpand(n *node, in []*Tensor) ([]*Tensor, error) {
 	}
 	var zero *Tensor
 	if x.DType == Float32 {
-		zero = NewFloat(shape...)
+		zero = newFloatZero(shape...)
 	} else {
 		zero = NewInt(shape...)
 	}
@@ -502,7 +502,7 @@ func opRange(n *node, in []*Tensor) ([]*Tensor, error) {
 	if in[0].DType == Float32 {
 		s, l, d := in[0].F[0], in[1].AsFloat()[0], in[2].AsFloat()[0]
 		cnt := int(math.Max(math.Ceil(float64((l-s)/d)), 0))
-		out := NewFloat(cnt)
+		out := newFloatZero(cnt)
 		for i := range out.F {
 			out.F[i] = s + float32(i)*d
 		}

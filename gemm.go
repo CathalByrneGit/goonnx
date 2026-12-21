@@ -130,7 +130,8 @@ func gemmEpi(M, N, K int, A, B, C []float32, accumulate, par bool, epi rowEpi) {
 		group = max(1, (256<<10)/(K*panelW*4))
 	}
 	run := func(lo, hi int) {
-		bp := make([]float32, min(group, hi-lo)*K*panelW)
+		bp := getFloats(min(group, hi-lo) * K * panelW)
+		defer putFloats(bp)
 		var tmp [4 * panelW]float32
 		for g0 := lo; g0 < hi; g0 += group {
 			g1 := min(g0+group, hi)

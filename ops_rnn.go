@@ -212,16 +212,16 @@ func (s *rnnSpec) step(i, b int, reverse bool) int {
 func (s *rnnSpec) outputs(states int) (*Tensor, []*Tensor) {
 	var y *Tensor
 	if s.layout == 0 {
-		y = NewFloat(s.seq, s.dirs, s.batch, s.hidden)
+		y = newFloatZero(s.seq, s.dirs, s.batch, s.hidden)
 	} else {
-		y = NewFloat(s.batch, s.seq, s.dirs, s.hidden)
+		y = newFloatZero(s.batch, s.seq, s.dirs, s.hidden)
 	}
 	st := make([]*Tensor, states)
 	for i := range st {
 		if s.layout == 0 {
-			st[i] = NewFloat(s.dirs, s.batch, s.hidden)
+			st[i] = newFloatZero(s.dirs, s.batch, s.hidden)
 		} else {
-			st[i] = NewFloat(s.batch, s.dirs, s.hidden)
+			st[i] = newFloatZero(s.batch, s.dirs, s.hidden)
 		}
 	}
 	return y, st

@@ -67,7 +67,7 @@ func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
 		return nil, err
 	}
 	outShape := append(append([]int(nil), batch...), M, N)
-	out := NewFloat(outShape...)
+	out := newFloatRaw(outShape...) // gemmEpi writes all of C
 	nb := numel(batch)
 	if len(batchB) == 0 || numel(batchB) == 1 && len(batchA) >= len(batchB) && equalShape(batch, batchA) {
 		// fold A's batch into rows: one big GEMM
@@ -135,7 +135,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 	if K != K2 {
 		return nil, fmt.Errorf("gemm: shape mismatch")
 	}
-	out := NewFloat(M, N)
+	out := newFloatRaw(M, N) // sgemm writes all of C
 	sgemm(M, N, K, af, bf, out.F, false)
 	if alpha != 1 {
 		for i := range out.F {
@@ -186,7 +186,7 @@ func softmax(n *node, x *Tensor, logOut bool) ([]*Tensor, error) {
 	} else {
 		outer, length, inner = numel(x.Shape[:axis]), x.Shape[axis], numel(x.Shape[axis+1:])
 	}
-	out := NewFloat(x.Shape...)
+	out := newFloatRaw(x.Shape...) // every element written below
 	parallelFor(outer*inner, length*4, func(lo, hi int) {
 		for t := lo; t < hi; t++ {
 			o, i := t/inner, t%inner
@@ -331,7 +331,7 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 			}
 		}
 	}
-	out := NewFloat(outShape...)
+	out := newFloatZero(outShape...)
 	for i, a := range acc {
 		switch name {
 		case "ReduceMean":
@@ -385,7 +385,7 @@ func opLayerNorm(n *node, in []*Tensor) ([]*Tensor, error) {
 	axis := normAxis(int(n.attrInt("axis", -1)), len(x.Shape))
 	eps := float64(n.attrFloat("epsilon", 1e-5))
 	outer, inner := numel(x.Shape[:axis]), numel(x.Shape[axis:])
-	out := NewFloat(x.Shape...)
+	out := newFloatRaw(x.Shape...) // every row written below
 	parallelFor(outer, inner*4, func(lo, hi int) {
 		for o := lo; o < hi; o++ {
 			src := x.F[o*inner : (o+1)*inner]

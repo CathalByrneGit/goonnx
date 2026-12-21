@@ -235,7 +235,7 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(x.Shape) == 3 {
 		outShape = []int{p.N, p.M, p.OW}
 	}
-	out := NewFloat(outShape...)
+	out := newFloatRaw(outShape...) // every conv path writes all of it
 	spatial := p.OH * p.OW
 	inSz := p.C * p.H * p.W
 	outSz := p.M * spatial
@@ -304,14 +304,17 @@ func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o
 		}
 		blocks := (spatial + convColBlock - 1) / convColBlock
 		if !par || blocks < threads() {
-			col := make([]float32, K*spatial)
+			col := getFloats(K * spatial) // im2col writes all of it
 			im2col(p, xg, col, 0, spatial)
 			gemmEpi(Mg, spatial, K, wg, col, og, false, par, epi)
+			putFloats(col)
 			continue
 		}
 		parallelFor(blocks, Mg*K*convColBlock/4, func(lo, hi int) {
-			col := make([]float32, K*convColBlock)
-			tmp := make([]float32, Mg*convColBlock)
+			col := getFloats(K * convColBlock)
+			tmp := getFloats(Mg * convColBlock)
+			defer putFloats(col)
+			defer putFloats(tmp)
 			for blk := lo; blk < hi; blk++ {
 				c0 := blk * convColBlock
 				c1 := min(c0+convColBlock, spatial)
@@ -477,7 +480,7 @@ func opConvTranspose(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(in) > 2 && in[2] != nil {
 		bias = in[2].F
 	}
-	out := NewFloat(p.N, p.M, p.OH, p.OW)
+	out := newFloatZero(p.N, p.M, p.OH, p.OW)
 	Mg := p.M / p.group
 	Mk := Mg * p.KH * p.KW
 	HW := p.H * p.W
@@ -525,7 +528,7 @@ func opConvTranspose(n *node, in []*Tensor) ([]*Tensor, error) {
 func opBatchNorm(n *node, in []*Tensor) ([]*Tensor, error) {
 	x, scale, bias, mean, vr := in[0], in[1].F, in[2].F, in[3].F, in[4].F
 	eps := n.attrFloat("epsilon", 1e-5)
-	out := NewFloat(x.Shape...)
+	out := newFloatZero(x.Shape...)
 	C := x.Shape[1]
 	inner := numel(x.Shape[2:])
 	N := x.Shape[0]
@@ -550,7 +553,7 @@ func globalPool(x *Tensor, isMax bool) ([]*Tensor, error) {
 	for range x.Shape[2:] {
 		shape = append(shape, 1)
 	}
-	out := NewFloat(shape...)
+	out := newFloatZero(shape...)
 	for i := 0; i < N*C; i++ {
 		src := x.F[i*inner : (i+1)*inner]
 		if isMax {
@@ -612,7 +615,7 @@ func pool2d(n *node, x *Tensor, isMax bool) ([]*Tensor, error) {
 	}
 	OH := outDim(H, pads[0], pads[2], ekh, s[0])
 	OW := outDim(W, pads[1], pads[3], ekw, s[1])
-	out := NewFloat(N, C, OH, OW)
+	out := newFloatZero(N, C, OH, OW)
 	parallelFor(N*C, OH*OW*k[0]*k[1], func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			src := x.F[i*H*W : (i+1)*H*W]
@@ -716,7 +719,7 @@ func opResize(n *node, in []*Tensor) ([]*Tensor, error) {
 			return (xf+0.5)/scale - 0.5
 		}
 	}
-	out := NewFloat(outShape...)
+	out := newFloatZero(outShape...)
 	NC := x.Shape[0] * x.Shape[1]
 	switch mode {
 	case "nearest":
