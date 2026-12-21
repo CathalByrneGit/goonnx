@@ -38,3 +38,7 @@ A loaded `Model` is immutable and safe to call `Run` on from several goroutines.
 Correctness is checked against onnxruntime (`ref_test.go`, `rnn_test.go`, `ops_test.go`; max abs diff about 1e-5). Speed is roughly 140 GFLOPS GEMM on 4 AVX2 cores and about 16 GFLOPS with the generic kernel.
 
 **Limitations:** fp32 compute only (int/bool tensors are supported for shape logic), 1-D/2-D convolutions, no control-flow ops (If/Loop/Scan), and no quantised ops (QLinear*) yet.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).
