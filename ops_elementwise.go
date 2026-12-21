@@ -163,7 +163,7 @@ func init() {
 				return nil, fmt.Errorf("%s: expects float input", name)
 			}
 			f := mk(n)
-			out := NewFloat(in[0].Shape...)
+			out := newFloatRaw(in[0].Shape...)
 			src := in[0].F
 			parallelFor(len(src), 8, func(lo, hi int) {
 				d, s := out.F[lo:hi], src[lo:hi]
@@ -189,7 +189,7 @@ func init() {
 				hi = in[2].AsFloat()[0]
 			}
 		}
-		out := NewFloat(in[0].Shape...)
+		out := newFloatRaw(in[0].Shape...)
 		for i, v := range in[0].AsFloat() {
 			out.F[i] = min(max(v, lo), hi)
 		}
@@ -328,7 +328,7 @@ func binaryOp(op binOp, a, b *Tensor) (*Tensor, error) {
 			})
 			return out, nil
 		}
-		out := NewFloat(shape...)
+		out := newFloatRaw(shape...)
 		if len(af) == len(out.F) && len(bf) == len(out.F) && equalShape(a.Shape, b.Shape) {
 			parallelFor(len(af), 2, func(lo, hi int) {
 				binKernelF(op, out.F[lo:hi], af[lo:hi], bf[lo:hi], 1, 1)
@@ -583,7 +583,7 @@ func opWhere(n *node, in []*Tensor) ([]*Tensor, error) {
 	isF := x.DType == Float32 || y.DType == Float32
 	var out *Tensor
 	if isF {
-		out = NewFloat(shape...)
+		out = newFloatZero(shape...)
 	} else {
 		out = NewInt(shape...)
 		out.DType = x.DType

@@ -10,7 +10,7 @@ import (
 //   - Conv followed by an elementwise activation -> Conv with fused activation
 func (m *Model) fuse() {
 	for changed := true; changed; {
-		changed = m.fuseConvBN() || m.fuseConvAct()
+		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseMatMulAdd()
 	}
 }
 
@@ -262,4 +262,52 @@ func (m *Model) foldAffineIntoConv(conv *node, scale, shift []float32) {
 	m.consts[wName] = nw
 	m.consts[bName] = FromFloats(nb, M)
 	conv.inputs = []string{conv.inputs[0], wName, bName}
+}
+
+// matmulAux carries a bias fused into a MatMul: out[..., j] += bias[j].
+type matmulAux struct {
+	bias []float32
+}
+
+// fuseMatMulAdd folds an Add of a constant bias over the last axis into the
+// MatMul that feeds it. The bias is added to the MatMul's output in place, the
+// same float additions as the Add, without a second output tensor.
+func (m *Model) fuseMatMulAdd() bool {
+	cons := m.consumers()
+	prod := m.producerIndex()
+	for ai, an := range m.nodes {
+		if an.opType != "Add" || len(an.inputs) != 2 {
+			continue
+		}
+		for k := 0; k < 2; k++ {
+			pi, ok := prod[an.inputs[k]]
+			if !ok || cons[an.inputs[k]] != 1 {
+				continue
+			}
+			mm := m.nodes[pi]
+			if mm.opType != "MatMul" || mm.aux != nil {
+				continue
+			}
+			w, ok := m.consts[mm.inputs[1]]
+			if !ok || len(w.Shape) != 2 || w.DType != Float32 {
+				continue
+			}
+			b, ok := m.consts[an.inputs[1-k]]
+			if !ok || b.DType != Float32 || b.Len() != w.Shape[1] {
+				continue
+			}
+			lead := true
+			for _, d := range b.Shape[:len(b.Shape)-1] {
+				lead = lead && d == 1
+			}
+			if len(b.Shape) == 0 || !lead {
+				continue
+			}
+			mm.aux = &matmulAux{bias: b.F}
+			mm.outputs = []string{an.outputs[0]}
+			m.removeNode(ai)
+			return true
+		}
+	}
+	return false
 }

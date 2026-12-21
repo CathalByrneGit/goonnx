@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 // IOInfo describes a graph input or output as declared by the model.
@@ -61,6 +62,9 @@ type Model struct {
 	lastUse  map[string]int
 	outNames map[string]bool
 	fuseSeq  int
+	// constPtr holds the storage of every constant: a tensor sharing it
+	// must never go back to the buffer pool.
+	constPtr map[unsafe.Pointer]bool
 }
 
 // Options control model loading.
@@ -220,6 +224,12 @@ func (m *Model) prepare() {
 }
 
 func (m *Model) computeLastUse() {
+	m.constPtr = map[unsafe.Pointer]bool{}
+	for _, t := range m.consts {
+		if p := dataPtr(t); p != nil {
+			m.constPtr[p] = true
+		}
+	}
 	m.lastUse = map[string]int{}
 	for i, n := range m.nodes {
 		for _, in := range n.inputs {
@@ -273,6 +283,16 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		}
 		vals[in.Name] = t
 	}
+	// Intermediate buffers go back to the pool when the last value using
+	// them is released. refs counts the live values sharing each storage;
+	// the caller's inputs and the model's constants are never recycled.
+	refs := map[unsafe.Pointer]int{}
+	foreign := map[unsafe.Pointer]bool{}
+	for _, t := range vals {
+		if p := dataPtr(t); p != nil {
+			foreign[p] = true
+		}
+	}
 	get := func(name string) *Tensor {
 		if t, ok := vals[name]; ok {
 			return t
@@ -306,13 +326,35 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		}
 		for j, o := range n.outputs {
 			if o != "" && j < len(outs) {
+				if old, ok := vals[o]; ok {
+					// a value written twice: drop the old one's claim
+					if p := dataPtr(old); p != nil {
+						refs[p]--
+					}
+				}
 				vals[o] = outs[j]
+				if p := dataPtr(outs[j]); p != nil {
+					refs[p]++
+				}
 			}
 		}
 		// release intermediates no longer needed
 		for _, name := range n.inputs {
-			if m.lastUse[name] == i && !m.outNames[name] {
-				delete(vals, name)
+			if m.lastUse[name] != i || m.outNames[name] {
+				continue
+			}
+			t, ok := vals[name]
+			if !ok {
+				continue // a constant, or a name this node reads twice
+			}
+			delete(vals, name)
+			p := dataPtr(t)
+			if p == nil || foreign[p] || m.constPtr[p] {
+				continue
+			}
+			if refs[p]--; refs[p] == 0 {
+				delete(refs, p)
+				putFloats(t.F)
 			}
 		}
 	}

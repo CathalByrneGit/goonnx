@@ -32,9 +32,14 @@ A loaded `Model` is immutable and safe to call `Run` on from several goroutines.
 
 - **Loader:** a hand-written protobuf decoder for `onnx.proto`, so no generated code is needed. It supports external data and fp16/fp64/int weights.
 - **Optimiser:** constant folding, Conv+BatchNorm folding, and conv epilogue fusion (per-channel affine chains plus Relu/HardSwish/Sigmoid/HardSigmoid/LeakyRelu/Clip).
+- **Memory:** intermediate tensors are recycled through a buffer pool as soon as nothing can read them, so a run allocates little beyond its outputs. Free buffers are kept for later runs up to 512 MB; `goonnx.SetBufferPoolLimit` changes that (0 turns it off).
 - **Kernels:** packed-panel SGEMM with an AVX2/FMA micro-kernel on amd64 (Go assembly) and a portable Go fallback everywhere else (`-tags purego` forces it). Conv uses im2col blocks in parallel, with direct depthwise and pointwise paths.
 - **Operators (89):** Conv, ConvTranspose, MatMul, Gemm, LSTM, GRU, RNN (bidirectional, sequence lengths, peepholes), DepthToSpace, pooling, Resize, Softmax, LayerNorm, reductions, the usual elementwise and shape ops, and more. Run `goonnx ops` for the full list.
 
 Correctness is checked against onnxruntime (`ref_test.go`, `rnn_test.go`, `ops_test.go`; max abs diff about 1e-5). Speed is roughly 140 GFLOPS GEMM on 4 AVX2 cores and about 16 GFLOPS with the generic kernel.
 
 **Limitations:** fp32 compute only (int/bool tensors are supported for shape logic), 1-D/2-D convolutions, no control-flow ops (If/Loop/Scan), and no quantised ops (QLinear*) yet.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

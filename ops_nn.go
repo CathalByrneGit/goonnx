@@ -235,41 +235,56 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(x.Shape) == 3 {
 		outShape = []int{p.N, p.M, p.OW}
 	}
-	out := NewFloat(outShape...)
+	out := newFloatRaw(outShape...) // every conv path writes all of it
 	spatial := p.OH * p.OW
 	inSz := p.C * p.H * p.W
 	outSz := p.M * spatial
-	for b := 0; b < p.N; b++ {
+	// bias + fused steps for one output channel, applied by each conv path
+	// to its output as soon as it is computed
+	var chanEpi func(m int, o []float32)
+	if bias != nil || len(steps) > 0 {
+		chanEpi = func(m int, o []float32) {
+			if bias != nil {
+				bv := bias[m]
+				for i := range o {
+					o[i] += bv
+				}
+			}
+			for i := range steps {
+				steps[i].apply(o, m)
+			}
+		}
+	}
+	item := func(b int, par bool) {
 		xb := x.F[b*inSz : (b+1)*inSz]
 		ob := out.F[b*outSz : (b+1)*outSz]
 		switch {
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
-			convDepthwise(p, xb, w.F, ob)
+			convDepthwise(p, xb, w.F, ob, par, chanEpi)
 		default:
-			convGemm(p, xb, w.F, ob)
+			convGemm(p, xb, w.F, ob, par, chanEpi)
 		}
-		// bias + activation, per output channel
-		parallelFor(p.M, spatial, func(lo, hi int) {
-			for m := lo; m < hi; m++ {
-				o := ob[m*spatial : (m+1)*spatial]
-				if bias != nil {
-					bv := bias[m]
-					for i := range o {
-						o[i] += bv
-					}
-				}
-				for i := range steps {
-					steps[i].apply(o, m)
-				}
+	}
+	if p.N >= threads() && p.N > 1 {
+		// A batch of at least one item per thread: run the items in
+		// parallel, each serially. One parallel region instead of a few
+		// per item; the arithmetic is the same.
+		parallelFor(p.N, outSz*max(1, p.C*p.KH*p.KW/p.group), func(lo, hi int) {
+			for b := lo; b < hi; b++ {
+				item(b, false)
 			}
 		})
+	} else {
+		for b := 0; b < p.N; b++ {
+			item(b, true)
+		}
 	}
 	return []*Tensor{out}, nil
 }
 
 const convColBlock = 1024
 
-func convGemm(p convParams, x, w, out []float32) {
+func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
 	Mg := p.M / p.group
 	K := p.Cg * p.KH * p.KW
@@ -278,20 +293,28 @@ func convGemm(p convParams, x, w, out []float32) {
 		wg := w[g*Mg*K : (g+1)*Mg*K]
 		xg := x[g*p.Cg*p.H*p.W : (g+1)*p.Cg*p.H*p.W]
 		og := out[g*Mg*spatial : (g+1)*Mg*spatial]
+		var epi rowEpi
+		if chanEpi != nil {
+			m0 := g * Mg
+			epi = func(i, _ int, c []float32) { chanEpi(m0+i, c) }
+		}
 		if pointwise {
-			sgemm(Mg, spatial, K, wg, xg, og, false)
+			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
 			continue
 		}
 		blocks := (spatial + convColBlock - 1) / convColBlock
-		if blocks < threads() {
-			col := make([]float32, K*spatial)
+		if !par || blocks < threads() {
+			col := getFloats(K * spatial) // im2col writes all of it
 			im2col(p, xg, col, 0, spatial)
-			sgemm(Mg, spatial, K, wg, col, og, false)
+			gemmEpi(Mg, spatial, K, wg, col, og, false, par, epi)
+			putFloats(col)
 			continue
 		}
 		parallelFor(blocks, Mg*K*convColBlock/4, func(lo, hi int) {
-			col := make([]float32, K*convColBlock)
-			tmp := make([]float32, Mg*convColBlock)
+			col := getFloats(K * convColBlock)
+			tmp := getFloats(Mg * convColBlock)
+			defer putFloats(col)
+			defer putFloats(tmp)
 			for blk := lo; blk < hi; blk++ {
 				c0 := blk * convColBlock
 				c1 := min(c0+convColBlock, spatial)
@@ -299,7 +322,11 @@ func convGemm(p convParams, x, w, out []float32) {
 				im2col(p, xg, col[:K*nc], c0, c1)
 				sgemmSerial(Mg, nc, K, wg, col[:K*nc], tmp[:Mg*nc])
 				for m := 0; m < Mg; m++ {
-					copy(og[m*spatial+c0:m*spatial+c1], tmp[m*nc:(m+1)*nc])
+					o := og[m*spatial+c0 : m*spatial+c1]
+					copy(o, tmp[m*nc:(m+1)*nc])
+					if chanEpi != nil {
+						chanEpi(g*Mg+m, o)
+					}
 				}
 			}
 		})
@@ -353,9 +380,9 @@ func im2col(p convParams, x, col []float32, c0, c1 int) {
 	}
 }
 
-func convDepthwise(p convParams, x, w, out []float32) {
+func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
-	parallelFor(p.C, spatial*p.KH*p.KW, func(lo, hi int) {
+	pfor(par, p.C, spatial*p.KH*p.KW, func(lo, hi int) {
 		for c := lo; c < hi; c++ {
 			xc := x[c*p.H*p.W : (c+1)*p.H*p.W]
 			wc := w[c*p.KH*p.KW : (c+1)*p.KH*p.KW]
@@ -400,6 +427,9 @@ func convDepthwise(p convParams, x, w, out []float32) {
 						}
 					}
 				}
+			}
+			if chanEpi != nil {
+				chanEpi(c, oc)
 			}
 		}
 	})
@@ -450,7 +480,7 @@ func opConvTranspose(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(in) > 2 && in[2] != nil {
 		bias = in[2].F
 	}
-	out := NewFloat(p.N, p.M, p.OH, p.OW)
+	out := newFloatZero(p.N, p.M, p.OH, p.OW)
 	Mg := p.M / p.group
 	Mk := Mg * p.KH * p.KW
 	HW := p.H * p.W
@@ -498,7 +528,7 @@ func opConvTranspose(n *node, in []*Tensor) ([]*Tensor, error) {
 func opBatchNorm(n *node, in []*Tensor) ([]*Tensor, error) {
 	x, scale, bias, mean, vr := in[0], in[1].F, in[2].F, in[3].F, in[4].F
 	eps := n.attrFloat("epsilon", 1e-5)
-	out := NewFloat(x.Shape...)
+	out := newFloatZero(x.Shape...)
 	C := x.Shape[1]
 	inner := numel(x.Shape[2:])
 	N := x.Shape[0]
@@ -523,7 +553,7 @@ func globalPool(x *Tensor, isMax bool) ([]*Tensor, error) {
 	for range x.Shape[2:] {
 		shape = append(shape, 1)
 	}
-	out := NewFloat(shape...)
+	out := newFloatZero(shape...)
 	for i := 0; i < N*C; i++ {
 		src := x.F[i*inner : (i+1)*inner]
 		if isMax {
@@ -585,7 +615,7 @@ func pool2d(n *node, x *Tensor, isMax bool) ([]*Tensor, error) {
 	}
 	OH := outDim(H, pads[0], pads[2], ekh, s[0])
 	OW := outDim(W, pads[1], pads[3], ekw, s[1])
-	out := NewFloat(N, C, OH, OW)
+	out := newFloatZero(N, C, OH, OW)
 	parallelFor(N*C, OH*OW*k[0]*k[1], func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			src := x.F[i*H*W : (i+1)*H*W]
@@ -689,7 +719,7 @@ func opResize(n *node, in []*Tensor) ([]*Tensor, error) {
 			return (xf+0.5)/scale - 0.5
 		}
 	}
-	out := NewFloat(outShape...)
+	out := newFloatZero(outShape...)
 	NC := x.Shape[0] * x.Shape[1]
 	switch mode {
 	case "nearest":
