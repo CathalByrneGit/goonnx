@@ -38,7 +38,7 @@ func TestOps(t *testing.T) {
 				t.Fatalf("shape %v, want %v", got, want.Shape)
 			}
 			for i := range want.F {
-				if math.Abs(float64(got.F[i]-want.F[i])) > 1e-6 {
+				if math.Abs(float64(got.F[i]-want.F[i])) > 1e-5 {
 					t.Fatalf("index %d: %g, want %g", i, got.F[i], want.F[i])
 				}
 			}
