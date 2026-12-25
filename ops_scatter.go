@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"sort"
 )
 
 func init() {
@@ -289,27 +288,57 @@ func opTopK(n *node, in []*Tensor) ([]*Tensor, error) {
 	values, indices := like(x, shape...), NewInt(shape...)
 	outer, inner, size := numel(x.Shape[:axis]), numel(x.Shape[axis+1:]), x.Shape[axis]
 	xf := x.AsFloat()
-	order := make([]int, size)
-	for o := range outer {
-		for j := range inner {
+	parallelFor(outer*inner, size, func(from, to int) {
+		order := make([]int, 0, size)
+		for line := from; line < to; line++ {
+			o, j := line/inner, line%inner
 			base := o*size*inner + j
-			for i := range order {
-				order[i] = i
-			}
-			// ties keep index order, as onnxruntime's do
-			sort.SliceStable(order, func(a, b int) bool {
-				p, q := xf[base+order[a]*inner], xf[base+order[b]*inner]
+			// before reports that element a comes strictly ahead of b.
+			before := func(a, b int) bool {
+				p, q := xf[base+a*inner], xf[base+b*inner]
 				if largest {
 					return p > q
 				}
 				return p < q
-			})
+			}
+			order = order[:0]
+			if k < size/8 {
+				// Keep the best k in order as the line goes by. Ties keep
+				// index order, as onnxruntime's do.
+				for i := range size {
+					if len(order) == k && (k == 0 || !before(i, order[k-1])) {
+						continue
+					}
+					at := len(order)
+					for at > 0 && before(i, order[at-1]) {
+						at--
+					}
+					if len(order) < k {
+						order = append(order, 0)
+					}
+					copy(order[at+1:], order[at:])
+					order[at] = i
+				}
+			} else {
+				for i := range size {
+					order = append(order, i)
+				}
+				slices.SortStableFunc(order, func(a, b int) int {
+					switch {
+					case before(a, b):
+						return -1
+					case before(b, a):
+						return 1
+					}
+					return 0
+				})
+			}
 			for i := range k {
 				d := (o*k+i)*inner + j
 				move(values, d, x, base+order[i]*inner, 1)
 				indices.I[d] = int64(order[i])
 			}
 		}
-	}
+	})
 	return []*Tensor{values, indices}, nil
 }
