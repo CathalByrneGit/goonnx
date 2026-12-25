@@ -178,11 +178,19 @@ func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error)
 			missing = append(missing, op)
 			continue
 		}
-		nodes = append(nodes, &node{
+		n := &node{
 			name: np.Name, opType: np.OpType, domain: np.Domain,
 			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
 			fn: fn, opset: m.Opset,
-		})
+		}
+		if op == "QuantizeLinear" && len(np.Inputs) > 2 {
+			for _, init := range g.Initializers {
+				if init.Name == np.Inputs[2] {
+					n.aux = init.DataType
+				}
+			}
+		}
+		nodes = append(nodes, n)
 	}
 	return nodes, missing, nil
 }

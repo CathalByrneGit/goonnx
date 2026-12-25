@@ -87,3 +87,15 @@ save("attention", rng.standard_normal((B, S, D)), att(["X", "w", "b"]), [("w", w
 mask = np.array([[1, 1, 1, 0, 0], [1, 1, 1, 1, 1]], np.int32)
 save("attention_mask2d", rng.standard_normal((B, S, D)), att(["X", "w", "b", "m"]),
      [("w", w), ("b", b), ("m", mask)], opsets=ms)
+
+xq = rng.standard_normal((2, 3, 4)) * 3
+for name, zt, zp in (("qdq_uint8", np.uint8, 100), ("qdq_int8", np.int8, -7)):
+    save(name, xq, [node("QuantizeLinear", ["X", "s", "z"], ["q"]), node("DequantizeLinear", ["q", "s", "z"])],
+         [("s", np.float32(0.02)), ("z", zt(zp))])
+for name, ax in (("dq_per_axis", 0), ("dq_axis_last", 2)):
+    n = (2, 3, 4)[ax]
+    w = rng.integers(-127, 127, (2, 3, 4)).astype(np.int8)
+    save(name, xq, [node("DequantizeLinear", ["w", "s", "z"], ["d"], axis=ax), node("Add", ["d", "X"])],
+         [("w", w), ("s", rng.random(n).astype(np.float32)), ("z", np.zeros(n, np.int8))])
+for name, kw in (("reduce_log_sum_exp", {"keepdims": 0}), ("reduce_log_sum_exp_keep", {"keepdims": 1})):
+    save(name, rng.standard_normal((2, 4, 3)) * 40, [node("ReduceLogSumExp", ["X"], axes=[1], **kw)], opsets=(("", 13),))

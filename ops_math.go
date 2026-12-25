@@ -10,7 +10,7 @@ func init() {
 	reg("Gemm", opGemm)
 	reg("Softmax", func(n *node, in []*Tensor) ([]*Tensor, error) { return softmax(n, in[0], false) })
 	reg("LogSoftmax", func(n *node, in []*Tensor) ([]*Tensor, error) { return softmax(n, in[0], true) })
-	for _, name := range []string{"ReduceMean", "ReduceSum", "ReduceMax", "ReduceMin", "ReduceProd", "ReduceL2", "ReduceSumSquare"} {
+	for _, name := range []string{"ReduceMean", "ReduceSum", "ReduceMax", "ReduceMin", "ReduceProd", "ReduceL2", "ReduceSumSquare", "ReduceLogSumExp"} {
 		name := name
 		reg(name, func(n *node, in []*Tensor) ([]*Tensor, error) { return reduce(n, name, in) })
 	}
@@ -266,7 +266,7 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 	acc := make([]float64, numel(keptShape))
 	init := 0.0
 	switch name {
-	case "ReduceMax":
+	case "ReduceMax", "ReduceLogSumExp":
 		init = math.Inf(-1)
 	case "ReduceMin":
 		init = math.Inf(1)
@@ -299,6 +299,13 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 			*a *= v
 		case "ReduceL2", "ReduceSumSquare":
 			*a += v * v
+		case "ReduceLogSumExp":
+			// log(e^a + e^v), without leaving the logarithms
+			if hi, lo := math.Max(*a, v), math.Min(*a, v); math.IsInf(hi, -1) {
+				*a = hi
+			} else {
+				*a = hi + math.Log1p(math.Exp(lo-hi))
+			}
 		}
 	}
 	if contiguous {
