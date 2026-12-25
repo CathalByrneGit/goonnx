@@ -14,17 +14,28 @@ func init() {
 	reg("DequantizeLinear", opDequantize)
 }
 
-// perAxis returns, for element i of x, which scale applies to it.
-func perAxis(n *node, x []int, scales int) (func(i int) int, error) {
+// eachScale calls fn, in parallel, over runs of x's elements that share one
+// scale, the k'th.
+func eachScale(n *node, x []int, scales int, fn func(lo, hi, k int)) error {
+	total := numel(x)
 	if scales == 1 {
-		return func(int) int { return 0 }, nil
+		parallelFor(total, 8, func(lo, hi int) { fn(lo, hi, 0) })
+		return nil
 	}
 	axis := normAxis(int(n.attrInt("axis", 1)), len(x))
 	if axis < 0 || axis >= len(x) || x[axis] != scales {
-		return nil, fmt.Errorf("%d scales for shape %v", scales, x)
+		return fmt.Errorf("%d scales for shape %v", scales, x)
 	}
 	inner := numel(x[axis+1:])
-	return func(i int) int { return i / inner % scales }, nil
+	if inner == 0 {
+		return nil
+	}
+	parallelFor(total/inner, 8*inner, func(lo, hi int) {
+		for b := lo; b < hi; b++ {
+			fn(b*inner, (b+1)*inner, b%scales)
+		}
+	})
+	return nil
 }
 
 func opQuantize(n *node, in []*Tensor) ([]*Tensor, error) {
@@ -37,18 +48,20 @@ func opQuantize(n *node, in []*Tensor) ([]*Tensor, error) {
 			lo, hi = -128, 127
 		}
 	}
-	at, err := perAxis(n, x.Shape, len(scale))
+	out := NewInt(x.Shape...)
+	xf := x.AsFloat()
+	err := eachScale(n, x.Shape, len(scale), func(from, to, k int) {
+		var z int64
+		if zp != nil {
+			z = zp[k]
+		}
+		sc, dst := scale[k], out.I[from:to]
+		for i, v := range xf[from:to] {
+			dst[i] = min(max(int64(math.RoundToEven(float64(v/sc)))+z, lo), hi)
+		}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("QuantizeLinear: %w", err)
-	}
-	out := NewInt(x.Shape...)
-	for i, v := range x.AsFloat() {
-		k := at(i)
-		q := int64(math.RoundToEven(float64(v / scale[k])))
-		if zp != nil {
-			q += zp[k]
-		}
-		out.I[i] = min(max(q, lo), hi)
 	}
 	return []*Tensor{out}, nil
 }
@@ -59,17 +72,44 @@ func opDequantize(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(in) > 2 && in[2] != nil {
 		zp = in[2].AsInt()
 	}
-	at, err := perAxis(n, in[0].Shape, len(scale))
+	out := NewFloat(in[0].Shape...)
+	err := eachScale(n, in[0].Shape, len(scale), func(from, to, k int) {
+		var z int64
+		if zp != nil {
+			z = zp[k]
+		}
+		sc, dst := scale[k], out.F[from:to]
+		for i, v := range x[from:to] {
+			dst[i] = float32(v-z) * sc
+		}
+	})
 	if err != nil {
 		return nil, fmt.Errorf("DequantizeLinear: %w", err)
 	}
+	return []*Tensor{out}, nil
+}
+
+func opFakeQuantize(n *node, in []*Tensor) ([]*Tensor, error) {
+	q := n.aux.(fakeQuant)
+	x := in[0].AsFloat()
 	out := NewFloat(in[0].Shape...)
-	for i, v := range x {
-		k := at(i)
-		if zp != nil {
-			v -= zp[k]
+	parallelFor(len(x), 8, func(from, to int) {
+		// Adding and removing 1.5*2^23 rounds to the nearest integer, ties
+		// to even. Clamping first keeps that exact, and since the limits are
+		// integers it gives what rounding first would.
+		const round = float32(3 << 22)
+		dst := out.F[from:to]
+		for i, v := range x[from:to] {
+			// plain comparisons: min and max cost several times as much
+			y := v / q.scale
+			if y > q.hi {
+				y = q.hi
+			} else if y < q.lo {
+				y = q.lo
+			}
+			r := float32(y + round)
+			dst[i] = float32(r-round) * q.scale
 		}
-		out.F[i] = float32(v) * scale[k]
-	}
+	})
 	return []*Tensor{out}, nil
 }
