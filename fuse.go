@@ -8,9 +8,11 @@ import (
 // fuse applies graph-level optimisations:
 //   - Conv followed by BatchNormalization -> Conv with folded weights
 //   - Conv followed by an elementwise activation -> Conv with fused activation
+//   - MatMul followed by Add of a bias -> MatMul with the bias added in place
+//   - QuantizeLinear followed by DequantizeLinear -> one rounding in float
 func (m *Model) fuse() {
 	for changed := true; changed; {
-		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseMatMulAdd()
+		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseMatMulAdd() || m.fuseQuantDequant()
 	}
 }
 
@@ -308,6 +310,64 @@ func (m *Model) fuseMatMulAdd() bool {
 			m.removeNode(ai)
 			return true
 		}
+	}
+	return false
+}
+
+// fakeQuant rounds a float tensor to what a quantized one would hold:
+// (clamp(round(x/scale)+zero, lo, hi) - zero) * scale.
+type fakeQuant struct {
+	scale  float32
+	lo, hi float32 // the range, less the zero point
+}
+
+// fuseQuantDequant replaces the pair QDQ models put around every activation,
+// which would otherwise build a tensor of integers only to turn it back.
+func (m *Model) fuseQuantDequant() bool {
+	cons := m.consumers()
+	prod := m.producerIndex()
+	for di, dq := range m.nodes {
+		if dq.opType != "DequantizeLinear" {
+			continue
+		}
+		qi, ok := prod[dq.inputs[0]]
+		if !ok {
+			continue
+		}
+		q := m.nodes[qi]
+		if q.opType != "QuantizeLinear" || cons[q.outputs[0]] != 1 {
+			continue
+		}
+		// one scale and zero point for the whole tensor, the same in both
+		param := func(n *node) (float32, int64, bool) {
+			s, ok := m.consts[n.inputs[1]]
+			if !ok || s.DType != Float32 || s.Len() != 1 {
+				return 0, 0, false
+			}
+			if len(n.inputs) < 3 || n.inputs[2] == "" {
+				return s.F[0], 0, true
+			}
+			z, ok := m.consts[n.inputs[2]]
+			if !ok || z.Len() != 1 {
+				return 0, 0, false
+			}
+			return s.F[0], z.AsInt()[0], true
+		}
+		s, z, ok := param(q)
+		ds, dz, dok := param(dq)
+		if !ok || !dok || s != ds || z != dz {
+			continue
+		}
+		lo, hi := int64(0), int64(255)
+		if dt, _ := q.aux.(int64); dt == dtInt8 {
+			lo, hi = -128, 127
+		}
+		m.nodes[di] = &node{
+			name: q.name, opType: "FakeQuantize", inputs: []string{q.inputs[0]}, outputs: dq.outputs,
+			fn: opFakeQuantize, aux: fakeQuant{scale: s, lo: float32(lo - z), hi: float32(hi - z)},
+		}
+		m.removeNode(qi)
+		return true
 	}
 	return false
 }

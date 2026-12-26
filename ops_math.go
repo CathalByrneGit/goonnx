@@ -10,7 +10,7 @@ func init() {
 	reg("Gemm", opGemm)
 	reg("Softmax", func(n *node, in []*Tensor) ([]*Tensor, error) { return softmax(n, in[0], false) })
 	reg("LogSoftmax", func(n *node, in []*Tensor) ([]*Tensor, error) { return softmax(n, in[0], true) })
-	for _, name := range []string{"ReduceMean", "ReduceSum", "ReduceMax", "ReduceMin", "ReduceProd", "ReduceL2", "ReduceSumSquare"} {
+	for _, name := range []string{"ReduceMean", "ReduceSum", "ReduceMax", "ReduceMin", "ReduceProd", "ReduceL2", "ReduceSumSquare", "ReduceLogSumExp"} {
 		name := name
 		reg(name, func(n *node, in []*Tensor) ([]*Tensor, error) { return reduce(n, name, in) })
 	}
@@ -266,7 +266,7 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 	acc := make([]float64, numel(keptShape))
 	init := 0.0
 	switch name {
-	case "ReduceMax":
+	case "ReduceMax", "ReduceLogSumExp":
 		init = math.Inf(-1)
 	case "ReduceMin":
 		init = math.Inf(1)
@@ -306,6 +306,10 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 		parallelFor(len(acc), inner, func(lo, hi int) {
 			for o := lo; o < hi; o++ {
 				a := acc[o]
+				if name == "ReduceLogSumExp" {
+					acc[o] = logSumExp(xf[o*inner : (o+1)*inner])
+					continue
+				}
 				for _, v := range xf[o*inner : (o+1)*inner] {
 					apply(&a, float64(v))
 				}
@@ -314,21 +318,40 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 		})
 	} else {
 		ost := bstrides(keptShape, x.Shape)
-		idx := make([]int, r)
-		for i, v := range xf {
-			off := 0
-			for d := 0; d < r; d++ {
-				off += idx[d] * ost[d]
-			}
-			apply(&acc[off], float64(v))
-			_ = i
-			for d := r - 1; d >= 0; d-- {
-				idx[d]++
-				if idx[d] < x.Shape[d] {
-					break
+		// each calls f with every element and where it accumulates
+		each := func(f func(off int, v float32)) {
+			idx := make([]int, r)
+			for _, v := range xf {
+				off := 0
+				for d := 0; d < r; d++ {
+					off += idx[d] * ost[d]
 				}
-				idx[d] = 0
+				f(off, v)
+				for d := r - 1; d >= 0; d-- {
+					idx[d]++
+					if idx[d] < x.Shape[d] {
+						break
+					}
+					idx[d] = 0
+				}
 			}
+		}
+		if name == "ReduceLogSumExp" {
+			// about the largest, as logSumExp does
+			each(func(off int, v float32) { acc[off] = math.Max(acc[off], float64(v)) })
+			sum := make([]float64, len(acc))
+			each(func(off int, v float32) {
+				if d := float64(v) - acc[off]; d > -40 {
+					sum[off] += math.Exp(d)
+				}
+			})
+			for i, m := range acc {
+				if !math.IsInf(m, 0) && !math.IsNaN(m) {
+					acc[i] = m + math.Log(sum[i])
+				}
+			}
+		} else {
+			each(func(off int, v float32) { apply(&acc[off], float64(v)) })
 		}
 	}
 	out := newFloatZero(outShape...)
@@ -342,6 +365,25 @@ func reduce(n *node, name string, in []*Tensor) ([]*Tensor, error) {
 		out.F[i] = float32(a)
 	}
 	return []*Tensor{out}, nil
+}
+
+// logSumExp is log(sum(exp(v))), computed about the largest v.
+func logSumExp(v []float32) float64 {
+	m := float32(math.Inf(-1))
+	for _, x := range v {
+		m = max(m, x)
+	}
+	if math.IsInf(float64(m), 0) || m != m {
+		return float64(m)
+	}
+	s := 0.0
+	for _, x := range v {
+		// terms this far below the largest do not reach a float32
+		if d := float64(x - m); d > -40 {
+			s += math.Exp(d)
+		}
+	}
+	return float64(m) + math.Log(s)
 }
 
 func argReduce(n *node, x *Tensor, isMax bool) ([]*Tensor, error) {

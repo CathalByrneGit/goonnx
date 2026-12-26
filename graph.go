@@ -123,23 +123,11 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		m.Outputs = append(m.Outputs, IOInfo{out.Name, out.ElemType, out.Dims})
 		m.outNames[out.Name] = true
 	}
-	var missing []string
-	for _, np := range g.Nodes {
-		if np.Domain != "" && np.Domain != "ai.onnx" {
-			missing = append(missing, np.Domain+"::"+np.OpType)
-			continue
-		}
-		fn, ok := registry[np.OpType]
-		if !ok {
-			missing = append(missing, np.OpType)
-			continue
-		}
-		m.nodes = append(m.nodes, &node{
-			name: np.Name, opType: np.OpType, domain: np.Domain,
-			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
-			fn: fn, opset: m.Opset,
-		})
+	nodes, missing, err := m.buildNodes(g, dir)
+	if err != nil {
+		return nil, err
 	}
+	m.nodes = nodes
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("onnx: unsupported operators: %s", strings.Join(uniq(missing), ", "))
 	}
@@ -165,6 +153,46 @@ func uniq(s []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// buildNodes turns a graph's nodes into runnable ones, and lists the
+// operators it cannot run.
+func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error) {
+	var nodes []*node
+	var missing []string
+	for _, np := range g.Nodes {
+		op := np.OpType
+		if np.Domain != "" && np.Domain != "ai.onnx" {
+			op = np.Domain + "::" + np.OpType
+		}
+		if op == "If" {
+			n, miss, err := m.buildIf(np, dir)
+			if err != nil {
+				return nil, nil, err
+			}
+			nodes, missing = append(nodes, n), append(missing, miss...)
+			continue
+		}
+		fn, ok := registry[op]
+		if !ok {
+			missing = append(missing, op)
+			continue
+		}
+		n := &node{
+			name: np.Name, opType: np.OpType, domain: np.Domain,
+			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
+			fn: fn, opset: m.Opset,
+		}
+		if op == "QuantizeLinear" && len(np.Inputs) > 2 {
+			for _, init := range g.Initializers {
+				if init.Name == np.Inputs[2] {
+					n.aux = init.DataType
+				}
+			}
+		}
+		nodes = append(nodes, n)
+	}
+	return nodes, missing, nil
 }
 
 // foldConstants evaluates every node whose inputs are all constant.

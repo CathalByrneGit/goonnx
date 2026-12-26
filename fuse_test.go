@@ -178,3 +178,51 @@ func TestConvFusedEpilogue(t *testing.T) {
 		}
 	}
 }
+
+// qdqModel is Q(X) -> DQ -> Y, the pair QDQ models put after each layer, with
+// the pair's zero point of type dt.
+func qdqModel(dt int64, zero int64) *Model {
+	s := FromFloats([]float32{0.25}, 1)
+	z := NewInt(1)
+	z.I[0] = zero
+	return &Model{
+		Inputs:   []IOInfo{{Name: "X"}},
+		Outputs:  []IOInfo{{Name: "Y"}},
+		consts:   map[string]*Tensor{"s": s, "z": z},
+		outNames: map[string]bool{"Y": true},
+		nodes: []*node{
+			{name: "q", opType: "QuantizeLinear", inputs: []string{"X", "s", "z"}, outputs: []string{"q"}, fn: registry["QuantizeLinear"], aux: dt},
+			{name: "dq", opType: "DequantizeLinear", inputs: []string{"q", "s", "z"}, outputs: []string{"Y"}, fn: registry["DequantizeLinear"]},
+		},
+	}
+}
+
+func TestFuseQuantizeDequantize(t *testing.T) {
+	x := NewFloat(70000)
+	for i := range x.F {
+		x.F[i] = float32(i%2001-1000) * 0.125 // ties and both ends of the range
+	}
+	for _, c := range []struct{ dt, zero int64 }{{dtUint8, 0}, {dtUint8, 130}, {dtInt8, -7}} {
+		plain := qdqModel(c.dt, c.zero)
+		plain.computeLastUse()
+		want, err := plain.Run(map[string]*Tensor{"X": x})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fused := qdqModel(c.dt, c.zero)
+		fused.fuse()
+		fused.computeLastUse()
+		if fused.NodeCount() != 1 {
+			t.Fatalf("%d nodes after fusing, want 1", fused.NodeCount())
+		}
+		got, err := fused.Run(map[string]*Tensor{"X": x})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range x.F {
+			if got["Y"].F[i] != want["Y"].F[i] {
+				t.Fatalf("zero %d: Y[%d] = %v, want %v (x = %v)", c.zero, i, got["Y"].F[i], want["Y"].F[i], x.F[i])
+			}
+		}
+	}
+}
