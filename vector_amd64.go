@@ -44,3 +44,15 @@ func vectorAxpy(dst, src []float32, a float32) int {
 	axpyAVX(&dst[0], &src[0], n, a)
 	return n
 }
+
+//go:noescape
+func biasClipAVX(x *float32, n int, bias, lo, hi float32)
+
+func vectorBiasClip(x []float32, bias, lo, hi float32) int {
+	n := len(x) &^ 7
+	if n == 0 || !cpu.X86.HasAVX2 {
+		return 0
+	}
+	biasClipAVX(&x[0], n, bias, lo, hi)
+	return n
+}

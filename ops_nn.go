@@ -243,7 +243,19 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 	// bias + fused steps for one output channel, applied by each conv path
 	// to its output as soon as it is computed
 	var chanEpi func(m int, o []float32)
-	if bias != nil || len(steps) > 0 {
+	if bias != nil && len(steps) == 1 && steps[0].act.kind == actClip && len(steps[0].scale) == 0 && len(steps[0].shift) == 0 {
+		lo, hi := steps[0].act.a, steps[0].act.b
+		chanEpi = func(m int, o []float32) {
+			b := bias[m]
+			start := 0
+			if b != 0 && lo < hi && hi > 0 {
+				start = vectorBiasClip(o, b, lo, hi)
+			}
+			for i := start; i < len(o); i++ {
+				o[i] = min(max(o[i]+b, lo), hi)
+			}
+		}
+	} else if bias != nil || len(steps) > 0 {
 		chanEpi = func(m int, o []float32) {
 			if bias != nil {
 				bv := bias[m]
@@ -394,11 +406,23 @@ func im2col(p convParams, x, col []float32, c0, c1 int) {
 
 func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
+	scratch := depth3Scratch(p)
 	pfor(par, p.C, spatial*p.KH*p.KW, func(lo, hi int) {
+		var padded []float32
+		if scratch > 0 {
+			padded = getFloatsZero(max(poolMin, scratch))
+			defer putFloats(padded)
+		}
 		for c := lo; c < hi; c++ {
 			xc := x[c*p.H*p.W : (c+1)*p.H*p.W]
 			wc := w[c*p.KH*p.KW : (c+1)*p.KH*p.KW]
 			oc := out[c*spatial : (c+1)*spatial]
+			if padded != nil && depth3(p, xc, wc, oc, padded) {
+				if chanEpi != nil {
+					chanEpi(c, oc)
+				}
+				continue
+			}
 			clear(oc)
 			for kx := 0; kx < p.KW; kx++ {
 				off := kx*p.dw - p.pl
