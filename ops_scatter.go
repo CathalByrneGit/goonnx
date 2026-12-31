@@ -36,7 +36,8 @@ func move(dst *Tensor, d int, src *Tensor, s, n int) {
 
 func opPad(n *node, in []*Tensor) ([]*Tensor, error) {
 	x := in[0]
-	if mode := n.attrString("mode", "constant"); mode != "constant" {
+	mode := n.attrString("mode", "constant")
+	if mode != "constant" && mode != "reflect" {
 		return nil, fmt.Errorf("Pad: mode %q is not supported", mode)
 	}
 	var pads []int64
@@ -68,11 +69,48 @@ func opPad(n *node, in []*Tensor) ([]*Tensor, error) {
 	}
 	begin, shape := make([]int, r), slices.Clone(x.Shape)
 	for i, a := range ax {
+		if a < 0 || a >= r || slices.Contains(ax[:i], a) {
+			return nil, fmt.Errorf("Pad: invalid or repeated axis %d", a)
+		}
 		begin[a] = int(pads[i])
 		shape[a] += int(pads[i] + pads[i+len(ax)])
 		if shape[a] < 0 {
 			return nil, fmt.Errorf("Pad: negative size on axis %d", a)
 		}
+	}
+	if mode == "reflect" {
+		// Negative pads crop first. Fold each output coordinate over the
+		// surviving interval, excluding the endpoints on the return trip.
+		low, width := make([]int, r), slices.Clone(x.Shape)
+		for i, a := range ax {
+			low[a] = max(0, -begin[a])
+			width[a] += min(0, begin[a]) + min(0, int(pads[i+len(ax)]))
+			if width[a] <= 0 && numel(shape) > 0 {
+				return nil, fmt.Errorf("Pad: empty reflection axis %d", a)
+			}
+		}
+		out := like(x, shape...)
+		stride := strides(x.Shape)
+		for dst := range out.Len() {
+			rem, src := dst, 0
+			for a := r - 1; a >= 0; a-- {
+				pos := rem%shape[a] - max(0, begin[a])
+				rem /= shape[a]
+				period := 2 * (width[a] - 1)
+				if period == 0 {
+					pos = 0
+				} else {
+					pos %= period
+					if pos < 0 {
+						pos = -pos
+					}
+					pos = min(pos, period-pos)
+				}
+				src += (pos + low[a]) * stride[a]
+			}
+			move(out, dst, x, src, 1)
+		}
+		return []*Tensor{out}, nil
 	}
 	out := like(x, shape...)
 	if value != nil && value.Len() > 0 {
