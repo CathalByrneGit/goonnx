@@ -1,8 +1,9 @@
-// Command decoder checks a TinyStories stream prepared by tools/check_decoder.py.
+// Command decoder checks TinyStories and DistilGPT2 against full-prefix references.
 package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"math"
 	"os"
@@ -21,17 +22,24 @@ func check(err error) {
 }
 
 func main() {
-	if len(os.Args) != 2 {
-		panic("usage: decoder fixture-directory")
+	distil := flag.Bool("distilgpt2", false, "use DistilGPT2 fixture prompts")
+	rounds := flag.Int("rounds", 4, "alternating pairs per prompt")
+	flag.Parse()
+	if flag.NArg() != 1 || *rounds < 1 {
+		panic("usage: decoder [-distilgpt2] [-rounds n] fixture-directory")
 	}
-	root := os.Args[1]
+	root := flag.Arg(0)
+	prompts := []int{4, 225}
+	if *distil {
+		prompts = []int{4, 11}
+	}
 	onnx.SetThreads(1)
 	model, err := onnx.LoadFile(filepath.Join(root, "fixed.onnx"))
 	check(err)
 	full, err := onnx.LoadFile(filepath.Join(root, "full.onnx"))
 	check(err)
 	failed := false
-	for _, prompt := range []int{4, 225} {
+	for _, prompt := range prompts {
 		read := func(name string) *onnx.Tensor {
 			t, err := onnx.ReadNpy(filepath.Join(root, fmt.Sprint(prompt), name+".npy"))
 			check(err)
@@ -39,10 +47,10 @@ func main() {
 		}
 		tokens, logits, cache := read("tokens"), read("logits"), read("cache")
 		reference := make([]float32, len(logits.F)+len(cache.F))
-		for round := range 4 {
+		for round := range *rounds {
 			for j := range 2 {
 				reuse := (round+j)%2 == 1
-				stats := stream(model, prompt, tokens.I, logits.F, cache.F, reuse, reference, round == 0 && j == 0)
+				stats := stream(model, prompt, tokens.I, logits.F, cache, reuse, reference, round == 0 && j == 0)
 				if stats["logit_mismatches"].(int)+stats["cache_mismatches"].(int) > 0 {
 					failed = true
 				}
@@ -61,8 +69,14 @@ func main() {
 	}
 }
 
-func stream(model *onnx.Model, prompt int, tokens []int64, logits, cache []float32, reuse bool, reference []float32, record bool) map[string]any {
-	const capacity, width, heads, layers, vocab = 256, 4, 16, 8, 50257
+func stream(model *onnx.Model, prompt int, tokens []int64, logits []float32, state *onnx.Tensor, reuse bool, reference []float32, record bool) map[string]any {
+	const vocab = 50257
+	shape := state.Shape
+	if len(shape) != 7 || shape[0] != len(tokens)-prompt || shape[2] != 2 || shape[3] != 1 || shape[1] != len(model.Outputs)-1 {
+		panic("invalid reference cache shape")
+	}
+	layers, heads, capacity, width := shape[1], shape[4], shape[5], shape[6]
+	cache := state.F
 	steps := len(tokens) - prompt
 	live := len(tokens) - 1
 	if steps < 2 || live > capacity || len(logits) != steps*vocab || len(cache) != steps*layers*2*heads*capacity*width {
@@ -77,7 +91,7 @@ func stream(model *onnx.Model, prompt int, tokens []int64, logits, cache []float
 		positions[i] = int64(i)
 	}
 	feeds := map[string]*onnx.Tensor{"ids": onnx.FromInts(tokens[:prompt], 1, prompt), "pos": onnx.FromInts(positions, 1, prompt), "length": onnx.NewInt(1)}
-	var past, present [layers]string
+	past, present := make([]string, layers), make([]string, layers)
 	for l := range layers {
 		past[l] = fmt.Sprint("past", l)
 		present[l] = fmt.Sprint("present", l)
@@ -85,7 +99,7 @@ func stream(model *onnx.Model, prompt int, tokens []int64, logits, cache []float
 	}
 	next, pos := onnx.NewInt(1, 1), onnx.NewInt(1, 1)
 	times := make([]int64, 0, steps-1)
-	maxLogit, maxCache := 0., 0.
+	maxLogit, maxCache, maxTV := 0., 0., 0.
 	badLogits, badCache := 0, 0
 	compare := func(actual, expected []float32, offset int, maximum *float64, bad *int) {
 		prior := reference[offset:][:len(actual)]
@@ -131,7 +145,9 @@ func stream(model *onnx.Model, prompt int, tokens []int64, logits, cache []float
 		if len(y) != vocab {
 			panic("wrong vocabulary size")
 		}
-		compare(y, logits[i*vocab:], i*vocab, &maxLogit, &badLogits)
+		expected := logits[i*vocab:][:vocab]
+		compare(y, expected, i*vocab, &maxLogit, &badLogits)
+		maxTV = math.Max(maxTV, probabilityDistance(y, expected))
 		best := 0
 		for k, v := range y {
 			if v > y[best] {
@@ -151,7 +167,7 @@ func stream(model *onnx.Model, prompt int, tokens []int64, logits, cache []float
 		"logit_mismatches": badLogits, "cache_mismatches": badCache,
 		"reuse": reuse, "steps": steps, "ns": times,
 		"bytes_per_step":  (after.TotalAlloc - before.TotalAlloc) / uint64(steps-1),
-		"max_logit_error": maxLogit, "max_cache_error": maxCache,
+		"max_logit_error": maxLogit, "max_cache_error": maxCache, "max_probability_tv": maxTV,
 	}
 }
 
@@ -191,4 +207,22 @@ func checkFull(model *onnx.Model, prompt int, tokens []int64, ort, decoded []flo
 	}
 	check(json.NewEncoder(os.Stdout).Encode(map[string]any{"prompt": prompt, "full_vs_ort_mismatches": counts[0], "full_vs_decode_mismatches": counts[1], "full_vs_ort_max": maxima[0], "full_vs_decode_max": maxima[1]}))
 	return counts == [2]int{}
+}
+
+// probabilityDistance compares the whole next-token distribution. Unlike
+// relative error on logits, this is invariant to a constant score offset.
+func probabilityDistance(a, b []float32) float64 {
+	peakA, peakB := float64(slices.Max(a)), float64(slices.Max(b))
+	var sumA, sumB float64
+	for i := range a {
+		sumA += math.Exp(float64(a[i]) - peakA)
+		sumB += math.Exp(float64(b[i]) - peakB)
+	}
+	var distance float64
+	for i := range a {
+		p := math.Exp(float64(a[i])-peakA) / sumA
+		q := math.Exp(float64(b[i])-peakB) / sumB
+		distance += math.Abs(p - q)
+	}
+	return distance / 2
 }
