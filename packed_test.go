@@ -173,3 +173,37 @@ func TestNestedBranchPacking(t *testing.T) {
 		t.Fatal("unexpected branch packing")
 	}
 }
+
+// Cross both row and column block boundaries. Adding an index-dependent
+// epilogue catches skipped, repeated and incorrectly offset tiles.
+func TestDenseTraversal(t *testing.T) {
+	const k = 129
+	for _, shape := range [][2]int{{17, 65}, {17, 80}, {35, 127}, {35, 144}} {
+		m, n := shape[0], shape[1]
+		a, w := benchTensor(m, k).F, benchTensor(k, n).F
+		want := make([]float32, m*n)
+		gemmScalar(m, n, k, a, w, want, false)
+		for i := range want {
+			want[i] += float32(i + 1)
+		}
+		epi := func(row, col int, x []float32) {
+			for i := range x {
+				x[i] += float32(row*n + col + i + 1)
+			}
+		}
+		got := make([]float32, m*n)
+		dense(m, n, k, a, w, nil, got, epi)
+		checkKernel(t, got, want)
+		if n%panelW == 0 {
+			clear(got)
+			dense(m, n, k, a, w, packWeights(w, k, n, false), got, epi)
+			checkKernel(t, got, want)
+		}
+		for i := range got {
+			got[i] = 1
+			want[i]++
+		}
+		gemmEpi(m, n, k, a, w, got, true, true, epi)
+		checkKernel(t, got, want)
+	}
+}

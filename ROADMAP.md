@@ -57,7 +57,7 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 8 — Select kernels with evidence (months 3–6)
 
-**Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). Compare the existing grouping heuristic with blocked traversal before trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
+**Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). The [first blocked traversal experiment](benchmarks/cache/README.md) produced mixed results. Keep the existing heuristic. Isolate dynamic and prepacked schedules on a dedicated host before trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
 
 **Keep fast multiplication experimental.** [FalconGEMM](https://arxiv.org/abs/2605.06057). Our selected shapes have at most 240 rows. Revisit one-level Strassen with fused packing when representative larger shapes arrive. Check cancellation error as well as added memory traffic.
 

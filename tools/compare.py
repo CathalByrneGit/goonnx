@@ -85,8 +85,8 @@ def inputs(root, name, seed=42):
     return [np.load(root / f"{name}.npy")]
 
 
-def compare_outputs(directory, engine):
-    ref = sorted(directory.glob("ort*.npy"))
+def compare_outputs(directory, engine, reference="ort"):
+    ref = sorted(directory.glob(f"{reference}*.npy"))
     got = sorted(directory.glob(f"{engine}*.npy"))
     if not ref:
         return "no reference", None
@@ -136,14 +136,18 @@ def main():
     parser.add_argument("--runs", type=int)
     parser.add_argument("--seed", type=int, default=42, help="seed for synthetic network inputs")
     parser.add_argument("--baseline", type=Path, help="compare a second Go worker in the same round")
+    parser.add_argument("--go-only", action="store_true",
+                        help="alternate two Go workers and check outputs against --baseline")
     args = parser.parse_args()
+    if args.go_only and not args.baseline:
+        parser.error("--go-only requires --baseline")
     cpus = sorted(os.sched_getaffinity(0))[:args.workers]
     if not 1 <= args.workers == len(cpus) or args.rounds < 1 or (args.runs is not None and args.runs < 1):
         parser.error("invalid worker, round or iteration count")
     os.sched_setaffinity(0, cpus)
     os.environ.update(GOMAXPROCS=str(args.workers), OPENBLAS_NUM_THREADS="1",
                       OMP_NUM_THREADS=str(args.workers), OPENVINO_TELEMETRY_DISABLED="1")
-    engines = ["ort", "go", "ov"]
+    engines = ["go"] if args.go_only else ["ort", "go", "ov"]
     if args.baseline:
         engines.insert(0, "baseline")
     with args.output.open("x") as log:
@@ -160,6 +164,8 @@ def main():
                     offset = r % len(engines)
                     order = engines[offset:] + engines[:offset]
                     row = dict(model=name, sha256=digest, cpus=cpus, round=r, order=order, seed=args.seed)
+                    if args.go_only:
+                        row["reference"] = "baseline"
                     for engine in order:
                         if engine == "baseline":
                             # Isolate output names even if one of the workers fails.
@@ -177,7 +183,11 @@ def main():
                         data = row[engine]
                         if "error" in data:
                             continue
-                        data["check"], data["max_error"] = compare_outputs(directory, engine)
+                        if args.go_only and engine == "baseline":
+                            data["check"], data["max_error"] = "reference", None
+                        else:
+                            data["check"], data["max_error"] = compare_outputs(
+                                directory, engine, row.get("reference", "ort"))
                         data["median_us"], data["p95_us"] = (
                             np.percentile(data["ns"], [50, 95]) / 1000).tolist()
                         data["runs_per_second"] = 1e9 / np.mean(data["ns"])

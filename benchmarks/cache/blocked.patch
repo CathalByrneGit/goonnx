@@ -1,0 +1,23 @@
+diff --git a/gemm.go b/gemm.go
+index f8b221a..1c6cb1f 100644
+--- a/gemm.go
++++ b/gemm.go
+@@ -151,0 +152,4 @@ func gemmEpi(M, N, K int, A, B, C []float32, accumulate, par bool, epi rowEpi) {
++	if M >= 16 && N >= 64 {
++		// Reuse each four-row A tile across up to four adjacent panels.
++		group = max(1, min(4, (128<<10)/(K*panelW*4)))
++	}
+diff --git a/packed.go b/packed.go
+index 4820099..7a96722 100644
+--- a/packed.go
++++ b/packed.go
+@@ -138,2 +138,7 @@ func dense(m, n, k int, a, b, packed, c []float32, epi rowEpi) {
+-		for j := lo * panelW; j < hi*panelW; j += panelW {
+-			storePanel(m, k, a, packed[j*k:], c[j:], n)
++		// Visit four adjacent panels per 16-row strip of A.
++		for g := lo; g < hi; g += 4 {
++			for i := 0; i < m; i += 16 {
++				for j := g * panelW; j < min(g+4, hi)*panelW; j += panelW {
++					storePanel(min(16, m-i), k, a[i*k:], packed[j*k:], c[i*n+j:], n)
++				}
++			}
