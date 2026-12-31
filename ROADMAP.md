@@ -16,6 +16,8 @@ This is a proposal for a small team, with elapsed time counted from approval. Ti
 
 ## Phase 6 — Establish trust (weeks 1–4)
 
+**Progress** — the [Silero follow-up](benchmarks/SILERO.md) covers branch weight preparation, short 1-D convolution and two stateful sample rates. All six networks passed [three numerical input checks each](benchmarks/phase6-accuracy.csv) against ORT. Reproduce using the comparison command with models `mobile resnet rec det minilm silero` and `--runs 2 --rounds 1 --seed 42`, repeating with seeds 43 and 44 and new output paths. Treat these runs as correctness checks only. The dedicated-host stability, malformed-input and hardware coverage gates remain open.
+
 **Deliverable** — a reproducible compatibility and performance report plus prioritized issue list.
 
 1. Reproduce the single-worker baseline on a dedicated host. Add native ORT timings to quantify Python overhead for small calls. Measure the executable size and cold process startup of minimal Go and native applications. Separate model loading, preprocessing, execution and postprocessing.

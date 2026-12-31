@@ -69,8 +69,8 @@ def worker(engine, model, directory, runs, workers):
                           before_kib=before, peak_kib=high, ns=times)))
 
 
-def inputs(root, name):
-    rng = np.random.default_rng(42)
+def inputs(root, name, seed=42):
+    rng = np.random.default_rng(seed)
     if name in ("mobile", "resnet", "rec", "det"):
         h, w = {"mobile": (224, 224), "resnet": (224, 224),
                 "rec": (48, 320), "det": (320, 320)}[name]
@@ -134,6 +134,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--runs", type=int)
+    parser.add_argument("--seed", type=int, default=42, help="seed for synthetic network inputs")
+    parser.add_argument("--baseline", type=Path, help="compare a second Go worker in the same round")
     args = parser.parse_args()
     cpus = sorted(os.sched_getaffinity(0))[:args.workers]
     if not 1 <= args.workers == len(cpus) or args.rounds < 1 or (args.runs is not None and args.runs < 1):
@@ -142,22 +144,35 @@ def main():
     os.environ.update(GOMAXPROCS=str(args.workers), OPENBLAS_NUM_THREADS="1",
                       OMP_NUM_THREADS=str(args.workers), OPENVINO_TELEMETRY_DISABLED="1")
     engines = ["ort", "go", "ov"]
+    if args.baseline:
+        engines.insert(0, "baseline")
     with args.output.open("x") as log:
         for name in args.models:
             model = args.root / f"{name}.onnx"
             digest = hashlib.sha256(model.read_bytes()).hexdigest()
-            feeds = inputs(args.root, name)
+            feeds = inputs(args.root, name, args.seed)
             runs = args.runs or (100 if name.startswith(("MatMul", "QLinear", "ConvI")) else 15)
             for r in range(args.rounds):
                 with tempfile.TemporaryDirectory() as temp:
                     directory = Path(temp)
                     for i, x in enumerate(feeds):
                         np.save(directory / f"in{i}.npy", x)
-                    order = engines[r % 3:] + engines[:r % 3]
-                    row = dict(model=name, sha256=digest, cpus=cpus, round=r, order=order)
+                    offset = r % len(engines)
+                    order = engines[offset:] + engines[:offset]
+                    row = dict(model=name, sha256=digest, cpus=cpus, round=r, order=order, seed=args.seed)
                     for engine in order:
-                        row[engine] = measure(args.binary.resolve(), model, directory,
-                                              engine, runs, args.workers)
+                        if engine == "baseline":
+                            # Isolate output names even if one of the workers fails.
+                            with tempfile.TemporaryDirectory() as work:
+                                for i, x in enumerate(feeds):
+                                    np.save(Path(work) / f"in{i}.npy", x)
+                                row[engine] = measure(args.baseline.resolve(), model, Path(work),
+                                                      "go", runs, args.workers)
+                                for output in Path(work).glob("go*.npy"):
+                                    output.rename(directory / ("baseline" + output.name[2:]))
+                        else:
+                            row[engine] = measure(args.binary.resolve(), model, directory,
+                                                  engine, runs, args.workers)
                     for engine in engines:
                         data = row[engine]
                         if "error" in data:

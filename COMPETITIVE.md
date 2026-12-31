@@ -4,6 +4,10 @@
 
 [Detailed results](benchmarks/RESULTS.md) · [Raw samples](benchmarks/cpu.jsonl) · [Conditional roadmap](ROADMAP.md)
 
+## Follow-up
+
+The [Phase 6 Silero comparison](benchmarks/SILERO.md) measures a later implementation. Its median dropped from 1,526.9 to 134.3 µs in paired runs. The table below preserves the initial baseline. Do not mix the separate runs to recompute the aggregate.
+
 ## Complete networks
 
 Warm median latency in milliseconds on one logical CPU. The final column divides goonnx latency by ORT latency. Lower is better.
