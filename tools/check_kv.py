@@ -36,6 +36,16 @@ def check(worker, root):
                for shape in [(2, 13, 32), (32, 96), (96,)]]
     paths = [root / "start.onnx", root / "step.onnx"]
     sessions = [model(path, w, b, i) for i, path in enumerate(paths)]
+    fixed = onnx.load(paths[1])
+    node = fixed.graph.node[0]
+    node.input.extend(["", "length"])
+    node.attribute.append(h.make_attribute("past_present_share_buffer", 1))
+    fixed.graph.input.append(h.make_tensor_value_info("length", T.INT32, [1]))
+    for info in (fixed.graph.input[2], fixed.graph.output[1]):
+        info.type.tensor_type.shape.dim[3].dim_value = 16
+    fixed_path = root / "fixed.onnx"
+    onnx.save(fixed, fixed_path)
+    buffer = np.zeros((2, 2, 4, 16, 8), dtype="float32")
     mask = np.ones((2, 13), dtype="int32")
     mask[1, 2] = 0
     full = sessions[0].run(None, {"x": x, "mask": mask})
@@ -59,6 +69,18 @@ def check(worker, root):
             np.testing.assert_allclose(actual, expected, rtol=1e-4, atol=1e-5)
             np.testing.assert_allclose(actual, whole, rtol=1e-4, atol=1e-5)
         print(start, end, *(np.max(np.abs(a-b)) for a, b in zip(got, ref)))
+        # Compare the fixed-capacity Go export with the equivalent
+        # growing ORT cache. Only the live prefix has defined values.
+        np.save(root / "in2.npy", buffer)
+        np.save(root / "in3.npy", np.array([start], dtype="int32"))
+        for output in root.glob("go*.npy"):
+            output.unlink()
+        subprocess.run([worker, "-reuse-kv", "-runs", "1", fixed_path, root],
+                       stdout=subprocess.DEVNULL, check=True)
+        buffer = np.load(root / "go1.npy")
+        assert buffer.shape == (2, 2, 4, 16, 8)
+        np.testing.assert_allclose(np.load(root / "go0.npy"), ref[0], rtol=1e-4, atol=1e-5)
+        np.testing.assert_allclose(buffer[:, :, :, :end], ref[1], rtol=1e-4, atol=1e-5)
         start = end
 
 

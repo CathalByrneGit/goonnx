@@ -45,7 +45,7 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 7 — Reduce memory traffic (months 2–3)
 
-[Causal attention](benchmarks/KV.md) now supports explicit FP32 past and present tensors. Measure prefix copying at longer contexts. Test an opt-in caller-owned buffer with independent request lifetimes before adding any bounded window.
+[Causal attention](benchmarks/KV.md) now supports explicit FP32 past and present tensors. Opt-in caller-owned buffers passed concurrent-stream tests and reduced per-call allocations through 8,192 tokens. Validate long-context decoding on a complete model before adding any bounded window.
 
 The [external weight loader](benchmarks/external/README.md) now reads only each initializer range. MobileNetV2 peak process memory fell 33% on the shared-file fixture. The [compact loader](benchmarks/compact/README.md) reduced incremental peak by 26.1% on a mixed-precision MiniLM export. The warm latency and p95 gates remain open.
 

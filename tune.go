@@ -180,7 +180,7 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 			plan.Choices[i] = options[best].strategy
 			remaining -= 4 * len(options[best].win)
 		}
-	})
+	}, false)
 	if err != nil {
 		return plan, err
 	}

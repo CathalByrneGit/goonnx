@@ -68,7 +68,7 @@ Library callers can use `plan, err := m.Tune(feeds, 7)` followed by `optimized, 
 
 Loading a graph prepares shared panels for constant FP32 MatMul, Gemm and attention weights with at least 4096 elements and a multiple of 16 output columns. The panels, additional integer and BF16 weight copies, and cached recurrent projections share a 128 MiB budget per graph, separate from the temporary buffer pool and the existing Gemm transpose fallback. This trades load time and resident memory for faster repeated runs. Dynamic weights still work without preparation.
 
-Microsoft Attention supports [causal decoding with explicit past and present tensors](benchmarks/KV.md). Pass the previous present output as past on the next call. The input cache remains unchanged.
+Microsoft Attention supports [causal decoding with explicit past and present tensors](benchmarks/KV.md). Pass the previous present output as past on the next call. Run preserves the input cache. For fixed-capacity exports, RunWithKVCache can append directly to an exclusive caller-owned input.
 
 On SIMD CPUs, bidirectional Microsoft Attention without prior tokens processes 16 queries together when sequence length is at least 64 and both sequence length and head width are multiples of 16. Scratch space per active head includes two packed matrices of sequence length times head width and a strip of 16 score rows. Other shapes use the row-wise path. Fused multiply-add can change the last bits of FP32 results.
 

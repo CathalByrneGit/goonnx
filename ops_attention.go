@@ -12,6 +12,10 @@ import (
 func init() { reg("com.microsoft::Attention", opAttention) }
 
 func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
+	return attention(n, in, false)
+}
+
+func attention(n *node, in []*Tensor, reuse bool) ([]*Tensor, error) {
 	if len(in) < 2 || in[0] == nil || in[1] == nil {
 		return nil, fmt.Errorf("Attention: missing input or weights")
 	}
@@ -27,13 +31,16 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	if len(in) > 4 {
 		past = in[4]
 	}
-	if n.attrInt("past_present_share_buffer", 0) != 0 || n.attrInt("do_rotary", 0) != 0 {
-		return nil, fmt.Errorf("Attention: shared buffers and rotary embeddings are unsupported")
+	fixed := n.attrInt("past_present_share_buffer", 0) != 0
+	if n.attrInt("do_rotary", 0) != 0 || (len(in) > 5 && in[5] != nil) {
+		return nil, fmt.Errorf("Attention: rotary embeddings and attention bias are unsupported")
 	}
-	for _, t := range in[min(len(in), 5):] {
-		if t != nil {
-			return nil, fmt.Errorf("Attention: attention bias and past_sequence_length are not supported")
+	if fixed {
+		if past == nil || len(in) < 7 || in[6] == nil || in[6].DType != Int64 || len(in[6].I) != 1 || in[6].I[0] < 0 || in[6].I[0] > math.MaxInt {
+			return nil, fmt.Errorf("Attention: fixed cache requires past and a nonnegative past_sequence_length")
 		}
+	} else if len(in) > 6 && in[6] != nil {
+		return nil, fmt.Errorf("Attention: past_sequence_length requires a fixed cache")
 	}
 	heads := int(n.attrInt("num_heads", 0))
 	if len(x.Shape) != 3 || len(w.Shape) != 2 || heads < 1 {
@@ -50,18 +57,25 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	}
 	d := H / heads
 	causal := n.attrInt("unidirectional", n.attrInt("is_unidirectional", 0)) != 0
-	prefix := 0
+	prefix, capacity := 0, 0
 	if past != nil {
 		if past.DType != Float32 || len(past.Shape) != 5 {
 			return nil, fmt.Errorf("Attention: expected float32 past [2,B,heads,P,d]")
 		}
-		prefix = past.Shape[3]
-		if prefix < 0 || prefix > math.MaxInt-S || !equalShape(past.Shape, []int{2, B, heads, prefix, d}) {
+		capacity = past.Shape[3]
+		prefix = capacity
+		if fixed {
+			prefix = int(in[6].I[0])
+		}
+		if capacity < 0 || prefix > math.MaxInt-S || !equalShape(past.Shape, []int{2, B, heads, capacity, d}) {
 			return nil, fmt.Errorf("Attention: invalid past shape %v", past.Shape)
 		}
 	}
 	total := prefix + S
-	if B > math.MaxInt/H3 || B*H3 > math.MaxInt/max(total, 1) || (past != nil && len(past.F) != 2*B*prefix*H) {
+	if fixed && total > capacity {
+		return nil, fmt.Errorf("Attention: %d tokens exceed cache capacity %d", total, capacity)
+	}
+	if B > math.MaxInt/H3 || B*H3 > math.MaxInt/max(total, capacity, 1) || (past != nil && len(past.F) != 2*B*capacity*H) {
 		return nil, fmt.Errorf("Attention: invalid cache size")
 	}
 	if bias != nil && bias.Len() != H3 {
@@ -105,9 +119,17 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	}
 	out := NewFloat(B, S, H)
 	scale := n.attrFloat("scale", float32(1/math.Sqrt(float64(d))))
+	stride := total
+	if fixed {
+		stride = capacity
+	}
 	var present *Tensor
 	if len(n.outputs) > 1 && n.outputs[1] != "" {
-		present = NewFloat(2, B, heads, total, d)
+		if fixed && reuse {
+			present = past
+		} else {
+			present = NewFloat(2, B, heads, stride, d)
+		}
 	}
 	parallelFor(B*heads, S*total*d, func(lo, hi int) {
 		score := make([]float64, total)
@@ -117,17 +139,18 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 				at := (b*S+s)*H3 + part*H + h*d
 				return qkv[at : at+d]
 			}
-			// Each worker owns a complete head. Never write into a caller's
-			// past, which may be reused by another decode branch.
+			// Each worker owns one head. Only the live prefix participates.
 			var history [2][]float32
 			for part := range history {
 				index := part*B*heads + bh
 				if prefix > 0 {
-					history[part] = past.F[index*prefix*d:][:prefix*d]
+					history[part] = past.F[index*capacity*d:][:prefix*d]
 				}
 				if present != nil {
-					cache := present.F[index*total*d:][:total*d]
-					copy(cache, history[part])
+					cache := present.F[index*stride*d:][:total*d]
+					if present != past {
+						copy(cache, history[part])
+					}
 					for token := range S {
 						copy(cache[(prefix+token)*d:], row(token, part+1))
 					}

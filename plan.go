@@ -8,7 +8,10 @@ type executionPlan struct {
 	inputs, outputs []int
 	nodes           []slotPlan
 }
-type slotPlan struct{ read, write, release []int }
+type slotPlan struct {
+	read, write, release []int
+	reuseKV              bool
+}
 
 func (m *Model) planSlots() executionPlan {
 	p := executionPlan{initial: []*Tensor{nil}}
@@ -37,8 +40,21 @@ func (m *Model) planSlots() executionPlan {
 	for _, in := range m.Inputs {
 		p.inputs = append(p.inputs, slot(in.Name))
 	}
+	var consumers map[string]int
 	for i, n := range m.nodes {
 		var s slotPlan
+		if n.domain == "com.microsoft" && n.opType == "Attention" && n.attrInt("past_present_share_buffer", 0) != 0 && len(n.inputs) > 4 && n.inputs[4] != "" {
+			if consumers == nil {
+				consumers = m.consumers()
+			}
+			name := n.inputs[4]
+			for _, input := range m.Inputs {
+				if input.Name == name && consumers[name] == 1 {
+					s.reuseKV = true
+					break
+				}
+			}
+		}
 		for _, name := range n.inputs {
 			s.read = append(s.read, slot(name))
 		}

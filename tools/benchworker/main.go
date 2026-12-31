@@ -41,6 +41,7 @@ func main() {
 	runs := flag.Int("runs", 20, "timed runs")
 	workers := flag.Int("workers", 1, "worker count")
 	heap := flag.Bool("heap", false, "measure live Go heap after loading and forced GC")
+	reuseKV := flag.Bool("reuse-kv", false, "allow writes to caller-owned fixed KV buffers")
 	flag.Parse()
 	if *runs < 1 || *workers < 1 || flag.NArg() != 2 {
 		panic("expected model and I/O directory")
@@ -66,9 +67,13 @@ func main() {
 		feeds[in.Name] = x
 	}
 	var result map[string]*onnx.Tensor
+	infer := m.Run
+	if *reuseKV {
+		infer = m.RunWithKVCache
+	}
 	run := func() int64 {
 		start := time.Now()
-		result, err = m.Run(feeds)
+		result, err = infer(feeds)
 		elapsed := time.Since(start)
 		check(err)
 		return elapsed.Nanoseconds()

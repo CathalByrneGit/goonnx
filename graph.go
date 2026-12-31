@@ -393,12 +393,20 @@ func (m *Model) Run(inputs map[string]*Tensor) (map[string]*Tensor, error) {
 
 // RunProfile is Run with optional per-operator timing.
 func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]*Tensor, error) {
-	return m.execute(inputs, prof, nil)
+	return m.execute(inputs, prof, nil, false)
 }
 
-func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor)) (map[string]*Tensor, error) {
+// RunWithKVCache permits fixed-capacity Microsoft Attention nodes to append
+// to exclusive graph inputs. Give each stream separate writable cache tensors.
+// Present may alias past. On failure discard any writes beyond the old length.
+// Call Run instead when a prefix must remain immutable.
+func (m *Model) RunWithKVCache(inputs map[string]*Tensor) (map[string]*Tensor, error) {
+	return m.execute(inputs, nil, nil, true)
+}
+
+func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor), reuseKV bool) (map[string]*Tensor, error) {
 	if m.original != nil && !m.matches(inputs, m.tunedShapes) {
-		return m.original.RunProfile(inputs, prof)
+		return m.original.execute(inputs, prof, nil, reuseKV)
 	}
 	vals := append([]*Tensor(nil), m.plan.initial...)
 	for i, in := range m.Inputs {
@@ -437,7 +445,13 @@ func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(in
 		if prof != nil {
 			start = time.Now()
 		}
-		outs, err := n.fn(n, ins)
+		var outs []*Tensor
+		var err error
+		if reuseKV && slots.reuseKV {
+			outs, err = attention(n, ins, exclusiveCache(inputs, n.inputs[4]))
+		} else {
+			outs, err = n.fn(n, ins)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("onnx: node %s (%s): %w", n.name, n.opType, err)
 		}
@@ -555,4 +569,25 @@ func detachTensorAttributes(nodes []*node) {
 			}
 		}
 	}
+}
+
+// Separate graph input names can still refer to overlapping caller slices.
+// Compare address ranges only. No integer is converted back to a pointer.
+func exclusiveCache(inputs map[string]*Tensor, name string) bool {
+	cache := inputs[name]
+	if cache == nil || len(cache.F) == 0 {
+		return false
+	}
+	start := uintptr(dataPtr(cache))
+	end := start + uintptr(len(cache.F))*unsafe.Sizeof(float32(0))
+	for other, t := range inputs {
+		if other == name || t == nil || len(t.F) == 0 {
+			continue
+		}
+		at := uintptr(dataPtr(t))
+		if at < end && start < at+uintptr(len(t.F))*unsafe.Sizeof(float32(0)) {
+			return false
+		}
+	}
+	return true
 }
