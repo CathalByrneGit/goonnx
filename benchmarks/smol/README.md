@@ -55,3 +55,22 @@ go run -tags purego ./tools/decoder -smol /tmp/smol
 ```
 
 The exporter verifies SHA-256 before reading the checkpoint. The two decoder commands are independent diagnostics. Run each even if the other reports a failed gate.
+
+## Short-prompt replay after the trailing-row fix
+
+The [checkpoint measurements](replay.csv) cover the eight short prefixes of lengths 4–11. The script confirms that exposing 101 additional ORT outputs preserves the original reference logits exactly. Each row aggregates all positions across those prefixes. All comparisons retain the original absolute and relative tolerances.
+
+- **Natural** runs Go normally. The first residual outside tolerance is x206 in layer 4 (zero-based). The final normalized input x1329 passes, but projecting it produces 25 violations among 393,216 logits.
+- **Residual** replaces each residual output and the final normalized vector with the ORT value after measuring it. Six of 60 residuals still exceed tolerance, in attention layer 17 and feed-forward layers 20, 24, 27, 28 and 29. The output projection passes on identical inputs.
+- **Selected** additionally restores intermediate tensors within those six sublayers. The layer 17 attention operation passes with matched Q/K/V. Only x1321, the last feed-forward down projection, exceeds tolerance. Unobserved operations inside each interval can still accumulate error.
+
+The [eight x1321 entries](dots.csv) repeat a single dot product at token zero, column 251. Against FP64 accumulation of the same FP32 inputs, Go differs by 1.55e-6 and ORT by 2.21e-5. This position cannot affect the reported last-token logits because the last attention operation has already run. The data support accumulated rounding as a contributor. They do not establish the cause of each logit failure.
+
+As a [control](ort_control.csv), disabling ORT graph optimizations alone changed four logits beyond tolerance relative to default ORT 1.32.0 while preserving all eight token choices. Keep the 25 Go violations open. The diagnostic reports measurements and does not replace the strict decoder check.
+
+After generating the fixture, run the following. The verbose test emits trace rows and FP64 dot-product checks for selected MatMul violations.
+
+```sh
+python3 tools/trace_smol.py /tmp/smol
+GOONNX_SMOL_REPLAY=/tmp/smol go test -count=1 -cpu 1 -run '^TestSmolReplay$' -v
+```
