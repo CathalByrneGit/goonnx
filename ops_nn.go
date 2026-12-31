@@ -260,6 +260,8 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 		xb := x.F[b*inSz : (b+1)*inSz]
 		ob := out.F[b*outSz : (b+1)*outSz]
 		switch {
+		case n.packed != nil && len(x.Shape) == 3 && p.OH == 1 && p.C == p.Cg && spatial < panelW:
+			convShort(p, xb, n.packed, ob, chanEpi)
 		case n.win != nil && winEligible(p):
 			winConv(p, xb, n.win, ob, par, chanEpi)
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
@@ -852,4 +854,38 @@ func convPanels(p convParams, x, w, out []float32, par bool, epi rowEpi) {
 			}
 		}
 	})
+}
+
+// Short one-dimensional convolutions have too few positions to fill a
+// SIMD panel. Vectorize over output channels instead of spatial positions.
+func convShort(p convParams, x, weights, out []float32, epi func(int, []float32)) {
+	k := p.C * p.KW
+	patch := getFloats(p.OW * k)
+	defer putFloats(patch)
+	for j := 0; j < p.OW; j++ {
+		row := patch[j*k:][:k]
+		for c := 0; c < p.C; c++ {
+			for r := 0; r < p.KW; r++ {
+				pos := j*p.sw - p.pl + r*p.dw
+				v := float32(0)
+				if pos >= 0 && pos < p.W {
+					v = x[c*p.W+pos]
+				}
+				row[c*p.KW+r] = v
+			}
+		}
+	}
+	var tile [panelW * panelW]float32
+	for i := 0; i < p.M; i += panelW {
+		storePanel(p.OW, k, patch, weights[i*k:], tile[:], panelW)
+		for m := 0; m < min(panelW, p.M-i); m++ {
+			dst := out[(i+m)*p.OW:][:p.OW]
+			for j := range dst {
+				dst[j] = tile[j*panelW+m]
+			}
+			if epi != nil {
+				epi(i+m, dst)
+			}
+		}
+	}
 }

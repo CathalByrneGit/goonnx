@@ -126,3 +126,47 @@ func TestAttentionTiles(t *testing.T) {
 	}
 	checkKernel(t, out, want)
 }
+
+func TestShortConv(t *testing.T) {
+	for _, width := range []int{1, 2, 5, 15, 16} {
+		// Stride two, dilation two, symmetric padding, odd output channel count.
+		w, b := benchTensor(35, 64, 3), benchTensor(35)
+		x := benchTensor(2, 64, 2*width-1)
+		n := &node{opType: "Conv", inputs: []string{"x", "w", "b"}, attrs: map[string]*attrProto{
+			"pads": {Ints: []int64{2, 2}}, "strides": {Ints: []int64{2}}, "dilations": {Ints: []int64{2}}}}
+		in := []*Tensor{x, w, b}
+		want, err := opConv(n, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model := Model{consts: map[string]*Tensor{"w": w}, nodes: []*node{n}}
+		model.prepare()
+		if SIMD() != "generic" && len(n.packed) != 48*64*3 {
+			t.Fatal("missing padded panels")
+		}
+		// Exercise the arithmetic with the generic kernel as well.
+		n.packed = packWeights(w.F, 64*3, 35, true)
+		got, err := opConv(n, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !equalShape(got[0].Shape, []int{2, 35, width}) {
+			t.Fatal(got[0].Shape)
+		}
+		checkKernel(t, got[0].F, want[0].F)
+	}
+}
+
+func TestNestedBranchPacking(t *testing.T) {
+	w := benchTensor(64, 128)
+	first := &node{opType: "Gemm", inputs: []string{"x", "w"}}
+	second := &node{opType: "MatMul", inputs: []string{"x", "w"}}
+	dynamic := &node{opType: "MatMul", inputs: []string{"x", "dynamic"}}
+	nested := &node{opType: "If", aux: &[2]branch{{nodes: []*node{second}}, {nodes: []*node{dynamic}}}}
+	root := &node{opType: "If", aux: &[2]branch{{nodes: []*node{first}}, {nodes: []*node{nested}}}}
+	m := Model{nodes: []*node{root}, consts: map[string]*Tensor{"w": w}}
+	m.prepare()
+	if len(first.packed) == 0 || len(second.packed) == 0 || &first.packed[0] != &second.packed[0] || dynamic.packed != nil {
+		t.Fatal("unexpected branch packing")
+	}
+}

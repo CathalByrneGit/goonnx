@@ -12,7 +12,17 @@ type weightKey struct {
 func (m *Model) prepareWeights() {
 	left := weightCacheBytes / 4
 	shared := make(map[weightKey][]float32)
-	for _, n := range m.nodes {
+	// Give ordinary nodes first claim on the cache. Nested branches
+	// share the budget and can reuse panels from the parent graph.
+	nodes := m.nodes[:len(m.nodes):len(m.nodes)]
+	for i := 0; i < len(nodes); i++ {
+		n := nodes[i]
+		if branches, ok := n.aux.(*[2]branch); ok {
+			for _, b := range branches {
+				nodes = append(nodes, b.nodes...)
+			}
+			continue
+		}
 		switch n.opType {
 		case "MatMulInteger", "ConvInteger", "QLinearConv", "QLinearMatMul":
 			n.prepareBytes(m.consts, &left)
@@ -20,7 +30,7 @@ func (m *Model) prepareWeights() {
 		case "RNN", "GRU", "LSTM":
 			n.prepareRecurrent(m.consts, &left)
 			continue
-		case "MatMul", "Gemm", "Attention":
+		case "MatMul", "Gemm", "Attention", "Conv":
 		default:
 			continue
 		}
@@ -28,45 +38,66 @@ func (m *Model) prepareWeights() {
 			continue
 		}
 		b := m.consts[n.inputs[1]]
-		if b == nil || len(b.Shape) != 2 {
-			continue
-		}
-		if n.bf16 {
-			if len(b.F) <= left*2 {
-				n.bfloat = packBF(b)
-				left -= (len(b.F) + 1) / 2
-			}
+		if b == nil {
 			continue
 		}
 		trans := n.opType == "Gemm" && n.attrInt("transB", 0) == 1
-		k, cols := b.Shape[0], b.Shape[1]
-		if trans {
-			k, cols = cols, k
+		var k, cols int
+		if n.opType == "Conv" {
+			// Short 1-D convolutions use one row per spatial position,
+			// with the output channel dimension padded to a full panel.
+			if len(b.Shape) != 3 || n.attrInt("group", 1) != 1 || SIMD() == "generic" {
+				continue
+			}
+			k, cols, trans = b.Shape[1]*b.Shape[2], b.Shape[0], true
+		} else {
+			if len(b.Shape) != 2 {
+				continue
+			}
+			if n.bf16 {
+				if len(b.F) <= left*2 {
+					n.bfloat = packBF(b)
+					left -= (len(b.F) + 1) / 2
+				}
+				continue
+			}
+			k, cols = b.Shape[0], b.Shape[1]
+			if trans {
+				k, cols = cols, k
+			}
+			if cols%panelW != 0 {
+				continue
+			}
 		}
-		// Narrow and partial panels use the existing general path.
-		if cols < panelW || cols%panelW != 0 || k < 1 || len(b.F) < 4096 {
+		if cols < panelW || k < 1 || len(b.F) < 4096 {
 			continue
 		}
 		key := weightKey{b, trans}
-		if shared[key] == nil && len(b.F) <= left {
+		size := packedSize(k, cols)
+		if shared[key] == nil && size <= left {
 			shared[key] = packWeights(b.F, k, cols, trans)
-			left -= len(b.F)
+			left -= size
 		}
 		n.packed = shared[key]
 	}
 }
 
+func packedSize(k, n int) int { return k * ((n + panelW - 1) / panelW) * panelW }
+
 func packWeights(b []float32, k, n int, trans bool) []float32 {
-	p := make([]float32, k*n)
+	// The last output channel panel of a transposed convolution
+	// weight matrix can be partial. Leave unused lanes zeroed.
+	p := make([]float32, packedSize(k, n))
 	for j := 0; j < n; j += panelW {
+		width := min(n-j, panelW)
 		for l := 0; l < k; l++ {
-			dst := p[j*k+l*panelW:][:panelW]
+			dst := p[j*k+l*panelW:][:width]
 			if trans {
 				for i := range dst {
 					dst[i] = b[(j+i)*k+l]
 				}
 			} else {
-				copy(dst, b[l*n+j:][:panelW])
+				copy(dst, b[l*n+j:][:width])
 			}
 		}
 	}
