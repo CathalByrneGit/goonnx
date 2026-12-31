@@ -12,7 +12,7 @@ import (
 //   - QuantizeLinear followed by DequantizeLinear -> one rounding in float
 func (m *Model) fuse() {
 	for changed := true; changed; {
-		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseMatMulAdd() || m.fuseQuantDequant()
+		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseConvSwish() || m.fuseMatMulAdd() || m.fuseQuantDequant()
 	}
 }
 
@@ -386,6 +386,58 @@ func (m *Model) fuseQuantDequant() bool {
 		}
 		m.removeNode(qi)
 		return true
+	}
+	return false
+}
+
+// Some exporters spell HardSwish as x * clip(x + 3, 0, 6) / 6.
+// Keep this order (including the division) for FP32 agreement. Each
+// intermediate must be private, and both uses of x must be inside the chain.
+func (m *Model) fuseConvSwish() bool {
+	cons, prod := m.consumers(), m.producerIndex()
+	scalar := func(name string, v float32) bool {
+		t := m.consts[name]
+		return t != nil && len(t.Shape) <= 1 && len(t.F) == 1 && t.F[0] == v
+	}
+	parent := func(name, op string, uses int) *node {
+		i, ok := prod[name]
+		if !ok || cons[name] != uses || m.nodes[i].opType != op {
+			return nil
+		}
+		return m.nodes[i]
+	}
+	for di, div := range m.nodes {
+		if div.opType != "Div" || len(div.inputs) != 2 || !scalar(div.inputs[1], 6) {
+			continue
+		}
+		mul := parent(div.inputs[0], "Mul", 1)
+		if mul == nil || len(mul.inputs) != 2 {
+			continue
+		}
+		for j, x := range mul.inputs {
+			conv := parent(x, "Conv", 2)
+			clip := parent(mul.inputs[1-j], "Clip", 1)
+			if conv == nil || clip == nil || clip.opset < 11 || len(clip.inputs) != 3 || !scalar(clip.inputs[1], 0) || !scalar(clip.inputs[2], 6) {
+				continue
+			}
+			add := parent(clip.inputs[0], "Add", 1)
+			if add == nil || len(add.inputs) != 2 || !((add.inputs[0] == x && scalar(add.inputs[1], 3)) || (add.inputs[1] == x && scalar(add.inputs[0], 3))) {
+				continue
+			}
+			aux, _ := conv.aux.(*convAux)
+			if aux == nil {
+				aux = &convAux{}
+				conv.aux = aux
+			}
+			aux.steps = append(aux.steps, epiStep{act: activation{kind: actSwishDiv}})
+			conv.outputs = div.outputs
+			// The chain is topologically sorted, so delete from its end.
+			m.removeNode(di)
+			m.removeNode(prod[div.inputs[0]])
+			m.removeNode(prod[mul.inputs[1-j]])
+			m.removeNode(prod[clip.inputs[0]])
+			return true
+		}
 	}
 	return false
 }

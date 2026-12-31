@@ -27,6 +27,7 @@ const (
 	actSigmoid
 	actHardSigmoid
 	actHardSwish
+	actSwishDiv
 	actLeakyRelu
 	actClip
 )
@@ -47,6 +48,10 @@ func (a activation) apply(x []float32) {
 	case actHardSigmoid:
 		for i, v := range x {
 			x[i] = hardSigmoid(v, a.a, a.b)
+		}
+	case actSwishDiv:
+		for i, v := range x {
+			x[i] = v * min(max(v+3, 0), 6) / 6
 		}
 	case actHardSwish:
 		for i, v := range x {

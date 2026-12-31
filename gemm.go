@@ -348,7 +348,7 @@ func gemmTile(i0, i1, j0, j1, k0, k1, N, K int, A, B, C []float32) {
 
 func axpy(dst, src []float32, a float32) {
 	src = src[:len(dst)]
-	i := 0
+	i := vectorAxpy(dst, src, a)
 	for ; i+4 <= len(dst); i += 4 {
 		d := dst[i : i+4 : i+4]
 		s := src[i : i+4 : i+4]

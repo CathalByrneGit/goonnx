@@ -32,3 +32,15 @@ func vectorNorm(dst, src, scale, bias []float32, mean, inv float64) int {
 	normAVX(&dst[0], &src[0], &scale[0], &bias[0], n, mean, inv)
 	return n
 }
+
+//go:noescape
+func axpyAVX(dst, src *float32, n int, a float32)
+func vectorAxpy(dst, src []float32, a float32) int {
+	n := len(dst) &^ 7
+	if n < 16 || !cpu.X86.HasAVX2 {
+		return 0
+	}
+	_ = src[n-1]
+	axpyAVX(&dst[0], &src[0], n, a)
+	return n
+}

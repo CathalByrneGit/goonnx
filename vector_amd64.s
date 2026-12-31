@@ -69,3 +69,20 @@ norm:
 	JNZ norm
 	VZEROUPPER
 	RET
+
+// Keep the multiply and add separate to match the scalar depthwise path.
+TEXT ·axpyAVX(SB), NOSPLIT, $0-28
+	MOVQ dst+0(FP), DI
+	MOVQ src+8(FP), SI
+	MOVQ n+16(FP), CX
+	VBROADCASTSS a+24(FP), Y0
+axpy:
+	VMULPS (SI), Y0, Y1
+	VADDPS (DI), Y1, Y1
+	VMOVUPS Y1, (DI)
+	ADDQ $32, SI
+	ADDQ $32, DI
+	SUBQ $8, CX
+	JNZ axpy
+	VZEROUPPER
+	RET

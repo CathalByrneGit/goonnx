@@ -226,3 +226,39 @@ func TestFuseQuantizeDequantize(t *testing.T) {
 		}
 	}
 }
+
+func TestConvSwish(t *testing.T) {
+	m := convActModel([]int{5, 1, 3, 3}, map[string]*attrProto{"group": {I: 5}})
+	m.nodes = m.nodes[:1]
+	for k, v := range map[string]float32{"three": 3, "six": 6, "zero": 0} {
+		m.consts[k] = FromFloats([]float32{v})
+	}
+	add := func(op, out string, in ...string) {
+		m.nodes = append(m.nodes, &node{opType: op, fn: registry[op], inputs: in, outputs: []string{out}, opset: 13})
+	}
+	add("Add", "a", "three", "c")
+	add("Clip", "b1", "a", "zero", "six")
+	add("Mul", "d", "b1", "c")
+	add("Div", "Y", "d", "six")
+	m.computeLastUse()
+	input := map[string]*Tensor{"X": benchTensor(1, 5, 12, 43)}
+	want, err := m.Run(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.outNames["a"] = true
+	if m.fuseConvSwish() {
+		t.Fatal("removed visible intermediate")
+	}
+	delete(m.outNames, "a")
+	m.fuse()
+	m.computeLastUse()
+	if len(m.nodes) != 1 {
+		t.Fatal("missed swish")
+	}
+	got, err := m.Run(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkKernel(t, got["Y"].F, want["Y"].F)
+}
