@@ -14,6 +14,9 @@ func (m *Model) prepareWeights() {
 	shared := make(map[weightKey][]float32)
 	for _, n := range m.nodes {
 		switch n.opType {
+		case "MatMulInteger", "ConvInteger", "QLinearConv", "QLinearMatMul":
+			n.prepareBytes(m.consts, &left)
+			continue
 		case "RNN", "GRU", "LSTM":
 			n.prepareRecurrent(m.consts, &left)
 			continue

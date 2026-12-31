@@ -41,9 +41,11 @@ type node struct {
 	fn      opFunc
 	opset   int64
 	// cache for op-specific precomputation (e.g. packed weights); set at load.
-	aux    any
-	packed []float32
-	win    []float32
+	aux        any
+	packed     []float32
+	bytes      *byteWeights
+	outputType int64
+	win        []float32
 }
 
 type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
@@ -184,6 +186,23 @@ func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error)
 			name: np.Name, opType: np.OpType, domain: np.Domain,
 			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
 			fn: fn, opset: m.Opset,
+		}
+		if (op == "QLinearConv" || op == "QLinearMatMul") && len(n.inputs) >= 8 {
+			for _, init := range g.Initializers {
+				if init.Name == n.inputs[7] {
+					n.outputType = init.DataType
+				}
+			}
+			for _, v := range g.Inputs {
+				if v.Name == n.inputs[7] {
+					n.outputType = v.ElemType
+				}
+			}
+			for _, v := range g.Outputs {
+				if len(n.outputs) > 0 && v.Name == n.outputs[0] {
+					n.outputType = v.ElemType
+				}
+			}
 		}
 		if op == "QuantizeLinear" && len(np.Inputs) > 2 {
 			for _, init := range g.Initializers {
