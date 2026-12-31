@@ -213,6 +213,11 @@ func gemmEpi(M, N, K int, A, B, C []float32, accumulate, par bool, epi rowEpi) {
 					w := min(panelW, N-j0)
 					pb := bp[(p-g0)*K*panelW : (p-g0+1)*K*panelW]
 					c := C[i*N+j0 : i*N+j0+w]
+					// Keep complete panels on the single-row projection path.
+					// Otherwise a trailing token loses fused multiply-add rounding.
+					if !accumulate && w == panelW && gemvSIMD(ar, pb, panelW, c) {
+						continue
+					}
 					for k, a := range ar {
 						if a == 0 {
 							continue

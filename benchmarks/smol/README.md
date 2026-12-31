@@ -4,7 +4,31 @@
 
 ONNX Runtime CPU 1.32.0 selects eight greedy tokens per deterministic input ID sequence. Both Go paths replay those same prefixes. Each comparison covers 393,216 logits per prompt. A violation means absolute error exceeds 1e-5 + 1e-4 × |reference|. The runner exits nonzero on any violation or token disagreement.
 
-## Default build
+## Trailing-row fix
+
+[Updated results](tail.jsonl) show exact cached vs full-prefix Go agreement across all 786,432 logits. The first difference before the fix appeared at the fifth input token in layer 9 (zero-based), gate projection MatMul x434, width 576 to 1,536. The full prefix used a scalar loop for the fifth row after a block of four. Decoding used a fused SIMD multiply-add. The dynamic GEMM now uses the single-row SIMD path for leftover rows on complete 16-column panels when overwriting the output. Accumulation and partial panels retain their previous behavior.
+
+Both paths matched all 16 greedy choices. Each still fails the ORT gate on the same 25 of 393,216 short-prompt logits. The long prompt passes. The maximum short-prompt absolute error is 0.0000687. This closes the internal discrepancy only.
+
+All [18 network checks](regression.csv) passed after the change using the same seeds and model hashes as the [Phase 6 baseline](../phase6-accuracy.csv). These are accuracy checks only.
+
+For a 576 × 576 weight matrix on an AMD EPYC 9V74, five 100 ms samples per shape gave the following median microseconds per call. Controls with 4 and 8 rows have no trailing rows. Their variation illustrates the noise on this shared host. The five- and seven-row improvements apply to this microbenchmark only.
+
+| Rows | Before | After |
+| ---: | ---: | ---: |
+| 4 | 172 | 198 |
+| 5 | 671 | 229 |
+| 7 | 1,355 | 429 |
+| 8 | 213 | 198 |
+
+Run the following after exporting the fixture. The trace compares the newest token at each sequence-shaped intermediate in the cached graph, using empty past for the full prefix.
+
+```sh
+GOONNX_SMOL=/tmp/smol go test -cpu 1 -run '^TestSmolTrace$'
+go test -cpu 1 -run TestGEMMTail -bench GEMMTail -benchtime 100ms -count 5
+```
+
+## Original default build
 
 | Initial tokens | Wrong choices | Full vs ORT violations | Cached vs ORT violations | Cached vs full violations | Full median | Cached median |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
