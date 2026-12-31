@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
+	"strconv"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -548,32 +548,77 @@ func parseTensor(b []byte) (*tensorProto, error) {
 	return t, err
 }
 
+// readExternal reads only this initializer's bytes. Many initializers
+// can share one large file, including when length is omitted.
+func (tp *tensorProto) readExternal(baseDir string, size int) ([]byte, error) {
+	var width int
+	switch tp.DataType {
+	case dtBool, dtInt8, dtUint8:
+		width = 1
+	case dtFloat16, dtBF16, dtInt16, dtUint16:
+		width = 2
+	case dtFloat, dtInt32, dtUint32:
+		width = 4
+	case dtDouble, dtInt64, dtUint64:
+		width = 8
+	default:
+		return nil, fmt.Errorf("unsupported external type %d", tp.DataType)
+	}
+	if size > math.MaxInt/8 {
+		return nil, errors.New("external tensor too large")
+	}
+	need := int64(size * width)
+	var offset, length int64
+	for _, field := range []string{"offset", "length"} {
+		if raw, ok := tp.External[field]; ok {
+			v, err := strconv.ParseUint(raw, 10, 63)
+			if err != nil {
+				return nil, fmt.Errorf("invalid %s %q", field, raw)
+			}
+			if field == "offset" {
+				offset = int64(v)
+			} else {
+				length = int64(v)
+			}
+		}
+	}
+	f, err := os.OpenInRoot(baseDir, tp.External["location"])
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	available := info.Size() - offset
+	if !info.Mode().IsRegular() || need > available || length > available || (length != 0 && length < need) {
+		return nil, errors.New("invalid external tensor range")
+	}
+	data := make([]byte, int(need))
+	_, err = f.ReadAt(data, offset)
+	return data, err
+}
+
 // toTensor converts a TensorProto into a runtime Tensor. baseDir is used to
 // resolve external data files.
 func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
 	shape := make([]int, len(tp.Dims))
 	size := 1
 	for i, d := range tp.Dims {
+		if d < 0 || d > int64(math.MaxInt) || (d > 0 && size > math.MaxInt/int(d)) {
+			return nil, fmt.Errorf("onnx: tensor %q invalid dimensions", tp.Name)
+		}
 		shape[i] = int(d)
 		size *= int(d)
 	}
 	raw := tp.RawData
 	if tp.DataLoc == 1 {
-		loc := tp.External["location"]
-		if loc == "" {
-			return nil, fmt.Errorf("onnx: tensor %q external data without location", tp.Name)
-		}
-		data, err := os.ReadFile(filepath.Join(baseDir, loc))
+		var err error
+		raw, err = tp.readExternal(baseDir, size)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("onnx: tensor %q: %w", tp.Name, err)
 		}
-		var off, length int64
-		fmt.Sscan(tp.External["offset"], &off)
-		fmt.Sscan(tp.External["length"], &length)
-		if length == 0 {
-			length = int64(len(data)) - off
-		}
-		raw = data[off : off+length]
 	}
 	switch tp.DataType {
 	case dtBF16:

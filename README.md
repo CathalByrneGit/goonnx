@@ -32,7 +32,7 @@ A loaded `Model` is immutable and safe to call `Run` on from several goroutines.
 
 ## How it works
 
-- **Loader:** a hand-written protobuf decoder for `onnx.proto`, so no generated code is needed. It supports external data and FP16, BF16, FP64 and integer weights.
+- **Loader:** a hand-written protobuf decoder for `onnx.proto`, so no generated code is needed. It supports external data and FP16, BF16, FP64 and integer weights. External initializer files must be regular files within the model directory. See the [loading benchmarks](benchmarks/external/README.md).
 - **Optimiser:** constant folding, Conv+BatchNorm folding, and conv epilogue fusion (per-channel affine chains plus Relu/HardSwish/Sigmoid/HardSigmoid/LeakyRelu/Clip).
 - **Memory:** intermediate tensors are recycled through a buffer pool as soon as nothing can read them, so a run allocates little beyond its outputs. Free buffers are kept for later runs up to 512 MB; `goonnx.SetBufferPoolLimit` changes that (0 turns it off).
 - **Kernels:** packed-panel SGEMM with AVX2/FMA on amd64, NEON on arm64 (Go assembly), and a portable Go fallback (`-tags purego` forces it). Small batches use SIMD matrix-vector kernels. Eligible convolutions with horizontal stride 1 lower patches directly into 16-column panels. Other shapes use blocked im2col or dedicated depthwise and pointwise paths.

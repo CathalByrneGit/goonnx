@@ -1,0 +1,6 @@
+BenchmarkExternalInitializers/fp32         	       5	  11970776 ns/op	 175.19 MB/s	21044888 B/op	     286 allocs/op
+BenchmarkExternalInitializers/uint8        	       5	  15635780 ns/op	  33.53 MB/s	12655844 B/op	     280 allocs/op
+BenchmarkExternalInitializers/fp32         	       5	  10542918 ns/op	 198.92 MB/s	21044902 B/op	     286 allocs/op
+BenchmarkExternalInitializers/uint8        	       5	   8919277 ns/op	  58.78 MB/s	12656899 B/op	     281 allocs/op
+BenchmarkExternalInitializers/fp32         	       5	  12085697 ns/op	 173.52 MB/s	21044905 B/op	     286 allocs/op
+BenchmarkExternalInitializers/uint8        	       5	   7752270 ns/op	  67.63 MB/s	12655875 B/op	     280 allocs/op

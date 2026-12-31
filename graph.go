@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -163,12 +164,24 @@ func (m *Model) addInitializer(init *tensorProto, t *Tensor) {
 	}
 	h := sha256.New()
 	h.Write(m.source[:])
-	const block = 4096
-	for i := 0; i < len(t.F); i += block {
-		binary.Write(h, binary.LittleEndian, t.F[i:min(i+block, len(t.F))])
+	// Keep the canonical little-endian tuning key without allocating a
+	// binary.Write buffer for each block of expanded weights.
+	var buf [4096]byte
+	for data := t.F; len(data) > 0; {
+		n := min(len(data), len(buf)/4)
+		for i, v := range data[:n] {
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+		}
+		h.Write(buf[:4*n])
+		data = data[n:]
 	}
-	for i := 0; i < len(t.I); i += block {
-		binary.Write(h, binary.LittleEndian, t.I[i:min(i+block, len(t.I))])
+	for data := t.I; len(data) > 0; {
+		n := min(len(data), len(buf)/8)
+		for i, v := range data[:n] {
+			binary.LittleEndian.PutUint64(buf[i*8:], uint64(v))
+		}
+		h.Write(buf[:8*n])
+		data = data[n:]
 	}
 	copy(m.source[:], h.Sum(nil))
 }

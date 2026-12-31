@@ -45,6 +45,8 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 7 — Reduce memory traffic (months 2–3)
 
+The [external weight loader](benchmarks/external/README.md) now reads only each initializer range. MobileNetV2 peak process memory fell 33% on the shared-file fixture. Next measure retained packed integer weights on a complete quantized model.
+
 **Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). The [partial-panel experiment](benchmarks/PANELS.md) is available through tuning. Test horizontal stride two separately. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
 
 **Deliverable** — compact constant storage and a measured improvement on complete networks.
