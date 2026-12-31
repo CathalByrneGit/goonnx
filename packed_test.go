@@ -79,21 +79,24 @@ func TestPackedBias(t *testing.T) {
 }
 
 func TestConvPanels(t *testing.T) {
-	p := convParams{N: 1, C: 5, Cg: 5, M: 7, H: 9, W: 32, OH: 5, OW: 32, KH: 3, KW: 3, sh: 2, sw: 1, dh: 1, dw: 2, pt: 1, pl: 2, pb: 1, pr: 2, group: 1}
-	x, w := benchTensor(5, 9, 32), benchTensor(7, 5, 3, 3)
-	col := make([]float32, 45*160)
-	im2col(p, x.F, col, 0, 160)
-	want, got := make([]float32, 7*160), make([]float32, 7*160)
-	gemmScalar(7, 160, 45, w.F, col, want, false)
-	convPanels(p, x.F, w.F, got, true, func(i, j int, row []float32) {
-		for l := range row {
-			row[l] += float32(i + j + l)
+	for _, width := range []int{16, 17, 23, 28, 31, 32, 33, 56} {
+		spatial := width * 5
+		p := convParams{N: 1, C: 5, Cg: 5, M: 7, H: 9, W: width, OH: 5, OW: width, KH: 3, KW: 3, sh: 2, sw: 1, dh: 1, dw: 2, pt: 1, pl: 2, pb: 1, pr: 2, group: 1}
+		x, w := benchTensor(5, 9, width), benchTensor(7, 5, 3, 3)
+		col := make([]float32, 45*spatial)
+		im2col(p, x.F, col, 0, spatial)
+		want, got := make([]float32, 7*spatial), make([]float32, 7*spatial)
+		gemmScalar(7, spatial, 45, w.F, col, want, false)
+		convPanels(p, x.F, w.F, got, true, func(i, j int, row []float32) {
+			for l := range row {
+				row[l] += float32(i + j + l)
+			}
+		})
+		for i := range want {
+			want[i] += float32(i/spatial + i%spatial)
 		}
-	})
-	for i := range want {
-		want[i] += float32(i/160 + i%160)
+		checkKernel(t, got, want)
 	}
-	checkKernel(t, got, want)
 }
 
 func TestAttentionTiles(t *testing.T) {

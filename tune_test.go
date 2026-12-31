@@ -69,3 +69,29 @@ func TestExternalWeightIdentity(t *testing.T) {
 		t.Fatal("external weights missing from tuning identity")
 	}
 }
+
+func TestPartialPanelPlan(t *testing.T) {
+	m := convActModel([]int{7, 5, 3, 3}, nil)
+	m.fuse()
+	m.prepare()
+	m.computeLastUse()
+	feeds := map[string]*Tensor{"X": benchTensor(1, 5, 11, 30)}
+	plan, err := m.Tune(feeds, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Choices[0] = "panels"
+	tuned, err := m.WithTuning(plan, feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := m.Run(feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tuned.Run(feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkKernel(t, got["Y"].F, want["Y"].F)
+}

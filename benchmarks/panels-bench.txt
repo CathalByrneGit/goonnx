@@ -1,0 +1,30 @@
+goos: linux
+goarch: amd64
+pkg: github.com/CathalByrneGit/goonnx
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkPartialPanels/28/im2col         	      67	   2574894 ns/op
+BenchmarkPartialPanels/28/im2col         	     163	    771240 ns/op
+BenchmarkPartialPanels/28/im2col         	     151	    892195 ns/op
+BenchmarkPartialPanels/28/panels         	     316	    501155 ns/op
+BenchmarkPartialPanels/28/panels         	     231	    509441 ns/op
+BenchmarkPartialPanels/28/panels         	     259	    452059 ns/op
+BenchmarkPartialPanels/56/im2col         	      76	   1926141 ns/op
+BenchmarkPartialPanels/56/im2col         	     100	   1525184 ns/op
+BenchmarkPartialPanels/56/im2col         	      87	   1463874 ns/op
+BenchmarkPartialPanels/56/panels         	     180	    934375 ns/op
+BenchmarkPartialPanels/56/panels         	     138	   1430815 ns/op
+BenchmarkPartialPanels/56/panels         	     150	    790208 ns/op
+BenchmarkPartialPanels/80/im2col         	      60	   1978670 ns/op
+BenchmarkPartialPanels/80/im2col         	      63	   2094076 ns/op
+BenchmarkPartialPanels/80/im2col         	      49	   2381033 ns/op
+BenchmarkPartialPanels/80/panels         	     127	    946211 ns/op
+BenchmarkPartialPanels/80/panels         	     141	   1014110 ns/op
+BenchmarkPartialPanels/80/panels         	     100	   1129950 ns/op
+BenchmarkPartialPanels/81/im2col         	      34	   2977803 ns/op
+BenchmarkPartialPanels/81/im2col         	      48	   2536518 ns/op
+BenchmarkPartialPanels/81/im2col         	      85	   2648634 ns/op
+BenchmarkPartialPanels/81/panels         	     100	   1425162 ns/op
+BenchmarkPartialPanels/81/panels         	      90	   2884301 ns/op
+BenchmarkPartialPanels/81/panels         	     100	   1584843 ns/op
+PASS
+ok  	github.com/CathalByrneGit/goonnx	4.637s

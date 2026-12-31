@@ -14,7 +14,21 @@ This is a proposal for a small team, with elapsed time counted from approval. Ti
 - Compare default, tuned and experimental variants separately. Include calibration cost and first-call latency. Measure break-even calls as extra setup time divided by time saved per call. If no calls are saved, keep the default.
 - Begin with exact integer results and FP32 absolute tolerance 1e-5 plus relative tolerance 1e-4. Check every output, shape and non-finite value. Hold out real data for classification accuracy, OCR character error rate and detection F1, retrieval recall and speech false positives and misses. Agree on per-task acceptance margins before tuning. A tolerance change requires a documented cause and held-out task results.
 
+## Phases 1–5 — Foundations and regression checks
+
+The [original performance measurements](PERFORMANCE.md) remain the historical baseline. Reuse these foundations when testing new ideas.
+
+| Phase | Existing work | Check for subsequent experiments |
+| --- | --- | --- |
+| 1 | SIMD, packed weights, direct convolution and tiled attention | Replay dynamic and prepacked matrix shapes separately. Keep scalar reference outputs. |
+| 2 | Graph storage reuse, fusion and Winograd | Compare implicit panels with im2col and Winograd. Verify fused operations run once and track scratch space per worker. |
+| 3 | Integer dot products and quantized operators | Use INT8 as the baseline for low-bit work. Check zero points, overflow and grouped convolutions. |
+| 4 | INT4, lookup tables and BF16 | Measure table construction and retained weight bytes alongside warm throughput. |
+| 5 | CPU and shape-specific tuning | Validate candidate outputs, rotate execution order and retest saved plans on held-out inputs. |
+
 ## Phase 6 — Establish trust (weeks 1–4)
+
+Run `go test -cpu 1 -run '^$' -bench PanelGEMM -count 8` to replay selected M×N×K shapes traced at gemmEpi and dense with the six comparison inputs. Dynamic cases include runtime panel preparation. Prepacked cases prepare weights outside the timer. These diagnostics omit fused output processing. A fixed-size array copy experiment produced mixed results across six dynamic shapes in four paired trials. Production packing stays unchanged.
 
 The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolution and bias clipping. All 18 numerical comparisons passed again.
 
@@ -31,15 +45,21 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 7 — Reduce memory traffic (months 2–3)
 
+**Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). The [partial-panel experiment](benchmarks/PANELS.md) is available through tuning. Test horizontal stride two separately. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
+
 **Deliverable** — compact constant storage and a measured improvement on complete networks.
 
 - Prototype typed, immutable int8, uint8 and packed INT4 weight storage behind internal accessors. Avoid retaining both int64-expanded and byte-packed constants where all readers allow it. Account for metadata, shared tensors and the existing weight cache. Keep public tensor conversions compatible.
-- For Silero, prepare reusable weights inside If subgraphs and test branch-local lifetime planning against nested control flow and captured views. Reuse state safely across sequential frames and isolate concurrent streams.
+- For Silero, retain the Phase 6 reusable weights inside If subgraphs and test branch-local lifetime planning against nested control flow and captured views. Reuse state safely across sequential frames and isolate concurrent streams.
 - For vision and OCR, compare direct and packed pointwise kernels, vectorized depthwise rows and removal of redundant layout changes on the observed shapes. For MiniLM, profile the memory and compute cost of projection weights, intermediate tensors and the exported GELU sequence.
 
 **Proceed when** a complete quantized model uses at least 25% less incremental peak memory, two families improve warm median by at least 15% over the frozen Go baseline and no family regresses over 5% in p95. If compact storage increases conversion cost, keep it only for immutable weights with specialized readers. Drop unsuccessful kernels independently.
 
 ## Phase 8 — Select kernels with evidence (months 3–6)
+
+**Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). Compare the existing grouping heuristic with blocked traversal before trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
+
+**Keep fast multiplication experimental.** [FalconGEMM](https://arxiv.org/abs/2605.06057). Our selected shapes have at most 240 rows. Revisit one-level Strassen with fused packing when representative larger shapes arrive. Check cancellation error as well as added memory traffic.
 
 **Deliverable** — robust tuning with a small, explainable search space.
 
@@ -51,6 +71,8 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 9 — Decide whether to compile models (months 6–9)
 
+If the entry condition holds, specialize only measured winners from Phase 8. Compare precomputed panel offsets and static scratch allocation with the same kernels under runtime tuning.
+
 **Entry condition** — profiling shows dispatch, shape handling, allocations or repeated preparation account for at least 15% of target latency, or cold startup dominates a documented deployment. Otherwise skip compilation and continue kernel work.
 
 **Deliverable** — an opt-in ahead-of-time prototype for a fixed-shape vision network and a bounded-length encoder. Reuse verified kernels, precompute tensor offsets and serialize prepared weights. Keep dynamic operations on the interpreter. Produce deterministic output and test cross-compilation, binary size, build time and portability. Avoid executing model-supplied code.
@@ -58,6 +80,8 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 **Proceed when** two complete models show either 20% lower end-to-end latency or 30% lower startup time with under 10% extra resident memory, acceptable distribution size and identical validation outcomes. If preparation alone wins, retain a prepared-model cache and stop code generation.
 
 ## Phase 10 — Low-bit research and release decision (months 9–12+)
+
+**Evaluate lookup tables separately for low-bit models.** [T-MAC](https://arxiv.org/abs/2407.00088). Compare with lowbit.go using real MatMulNBits exports and include table construction cost.
 
 **Entry condition** — at least one real workload is demonstrably bandwidth-limited and a suitable licensed calibration and evaluation set exists. Run this independently of Phase 9 if compilation was skipped.
 
@@ -68,14 +92,3 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 ## Review cadence
 
 At each monthly review record the revision, reproducible command, raw results, task metrics, remaining risks and a decision to proceed, revise, stop or skip. Keep experiments isolated until they clear their gates. Rebaseline when hardware or dependencies change and retain the prior results for comparison.
-
-## Phase 6 matrix research follow-up
-
-Run `go test -cpu 1 -run '^$' -bench PanelGEMM -count 8` to replay selected M×N×K shapes traced at gemmEpi and dense with the six comparison inputs. Dynamic cases include runtime panel preparation. Prepacked cases prepare weights outside the timer. These diagnostics omit fused output processing. A fixed-size array copy experiment produced mixed results across six dynamic shapes in four paired trials. Production packing stays unchanged.
-
-1. **Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). Test partial 16-column panels first, then horizontal stride two. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
-2. **Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). Compare the existing grouping heuristic with blocked traversal before trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
-3. **Keep fast multiplication experimental.** [FalconGEMM](https://arxiv.org/abs/2605.06057). Our selected shapes have at most 240 rows. Revisit one-level Strassen with fused packing when representative larger shapes arrive. Check cancellation error as well as added memory traffic.
-4. **Evaluate lookup tables separately for low-bit models.** [T-MAC](https://arxiv.org/abs/2407.00088). Compare with lowbit.go using real MatMulNBits exports and include table construction cost.
-
-For each candidate, rerun paired whole-model comparisons across all four families with unchanged numerical tolerances. Treat paper results as hypotheses until reproduced locally.

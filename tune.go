@@ -56,7 +56,7 @@ func (m *Model) candidates(n *node) []string {
 		if w == nil || len(w.Shape) != 4 || w.Shape[2] != 3 || w.Shape[3] != 3 {
 			return nil
 		}
-		choices := []string{"im2col"}
+		choices := []string{"im2col", "panels"}
 		if n.attrInt("group", 1) == 1 && len(w.F) <= weightCacheBytes/8 {
 			choices = append(choices, "winograd")
 		}
@@ -133,7 +133,8 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 				if mode == "winograd" && (!winEligible(p) || len(in[1].F)/9*64 > remaining) {
 					continue
 				}
-				if mode == "im2col" && (p.sw != 1 || p.OW%panelW != 0 || p.M/p.group < 4 || SIMD() == "generic") {
+				// Compare the default only with the alternative lowering.
+				if (mode == "im2col" || mode == "panels") && (!canPanel(p) || (mode == "panels") == (p.OW%panelW == 0)) {
 					continue
 				}
 			}

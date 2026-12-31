@@ -322,7 +322,7 @@ func convGemmMode(p convParams, x, w, out []float32, par bool, chanEpi func(m in
 			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
 			continue
 		}
-		if strategy != "im2col" && p.sw == 1 && p.OW%panelW == 0 && Mg >= 4 && K > 0 && SIMD() != "generic" {
+		if strategy != "im2col" && canPanel(p) && (p.OW%panelW == 0 || strategy == "panels") {
 			convPanels(p, xg, wg, og, par, epi)
 			continue
 		}
@@ -834,6 +834,10 @@ func opResize(n *node, in []*Tensor) ([]*Tensor, error) {
 	return []*Tensor{out}, nil
 }
 
+func canPanel(p convParams) bool {
+	return p.sw == 1 && p.OW >= panelW && p.M/p.group >= 4 && p.Cg*p.KH*p.KW > 0 && SIMD() != "generic"
+}
+
 // convPanels lowers each 16-pixel strip directly into the kernel's B
 // layout. The destination stride is the full image, avoiding a copy out.
 func convPanels(p convParams, x, w, out []float32, par bool, epi rowEpi) {
@@ -842,7 +846,10 @@ func convPanels(p convParams, x, w, out []float32, par bool, epi rowEpi) {
 		buf := getFloats(k * panelW)
 		defer putFloats(buf)
 		for y := lo; y < hi; y++ {
-			for j := 0; j < p.OW; j += panelW {
+			// Overlap the last panel within this row. The epilogue runs
+			// only once, after all overlapping stores have finished.
+			for start := 0; start < p.OW; start += panelW {
+				j := min(start, p.OW-panelW)
 				at := 0
 				for c := 0; c < p.Cg; c++ {
 					for ky := 0; ky < p.KH; ky++ {
