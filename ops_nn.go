@@ -260,7 +260,7 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
 			convDepthwise(p, xb, w.F, ob, par, chanEpi)
 		default:
-			convGemm(p, xb, w.F, ob, par, chanEpi)
+			convGemmMode(p, xb, w.F, ob, par, chanEpi, n.strategy)
 		}
 	}
 	if p.N >= threads() && p.N > 1 {
@@ -282,7 +282,10 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 
 const convColBlock = 1024
 
-func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
+func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(int, []float32)) {
+	convGemmMode(p, x, w, out, par, chanEpi, "")
+}
+func convGemmMode(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32), strategy string) {
 	spatial := p.OH * p.OW
 	Mg := p.M / p.group
 	K := p.Cg * p.KH * p.KW
@@ -300,7 +303,7 @@ func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o
 			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
 			continue
 		}
-		if p.sw == 1 && p.OW%panelW == 0 && Mg >= 4 && K > 0 && SIMD() != "generic" {
+		if strategy != "im2col" && p.sw == 1 && p.OW%panelW == 0 && Mg >= 4 && K > 0 && SIMD() != "generic" {
 			convPanels(p, xg, wg, og, par, epi)
 			continue
 		}

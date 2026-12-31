@@ -31,6 +31,8 @@ Usage:
       -bgr            feed image channels as BGR
       -profile        print per-operator timing
   goonnx bench <model.onnx> -i ... [-n 10]      time repeated runs
+  goonnx tune  <model.onnx> -i ... [-n 3]       benchmark kernels and write a new plan
+      -plan path      tune writes a JSON plan, run and bench read it
   goonnx ops                                    list supported operators
   goonnx version
 
@@ -54,9 +56,9 @@ func main() {
 	case "check":
 		err = cmdCheck(args[1:])
 	case "run":
-		err = cmdRun(args[1:], false)
-	case "bench":
-		err = cmdRun(args[1:], true)
+		err = cmdRun(args[1:], "run", *threads)
+	case "bench", "tune":
+		err = cmdRun(args[1:], args[0], *threads)
 	case "ops":
 		for _, op := range onnx.SupportedOps() {
 			fmt.Println(op)
@@ -152,7 +154,8 @@ type multi []string
 func (m *multi) String() string     { return strings.Join(*m, ",") }
 func (m *multi) Set(s string) error { *m = append(*m, s); return nil }
 
-func cmdRun(args []string, bench bool) error {
+func cmdRun(args []string, command string, workers int) error {
+	bench := command == "bench"
 	path, rest, err := needModel(args)
 	if err != nil {
 		return err
@@ -164,7 +167,12 @@ func cmdRun(args []string, bench bool) error {
 	norm := fs.String("norm", "unit", "image normalisation: unit|imagenet|signed")
 	bgr := fs.Bool("bgr", false, "BGR channel order for images")
 	prof := fs.Bool("profile", false, "per-operator timing")
-	n := fs.Int("n", 10, "bench iterations")
+	defaultRuns := 10
+	if command == "tune" {
+		defaultRuns = 3
+	}
+	plan := fs.String("plan", "", "tuning JSON (write with tune, read with run or bench)")
+	n := fs.Int("n", defaultRuns, "benchmark or tuning iterations")
 	fs.Parse(rest)
 
 	t0 := time.Now()
@@ -201,6 +209,21 @@ func cmdRun(args []string, bench bool) error {
 		if _, ok := feeds[in.Name]; !ok {
 			return fmt.Errorf("missing input %s %s (pass -i %s=...)", in.Name, in.ShapeString(), in.Name)
 		}
+	}
+	if command == "tune" {
+		if *plan == "" {
+			*plan = path + ".goonnx.json"
+		}
+		return tuneModel(m, feeds, *n, workers, *plan)
+	}
+	if *plan != "" {
+		m, err = applyPlan(m, feeds, workers, *plan)
+		if err != nil {
+			return err
+		}
+	}
+	if bench && *n < 1 {
+		return fmt.Errorf("-n must be positive")
 	}
 	iters := 1
 	if bench {
@@ -294,7 +317,7 @@ func parseShape(s string, info onnx.IOInfo) ([]int, error) {
 }
 
 func makeInput(val string, info onnx.IOInfo, norm string, bgr bool) (*onnx.Tensor, error) {
-	isInt := info.ElemType == 7 || info.ElemType == 6
+	isInt := info.ElemType == 7 || info.ElemType == 6 || info.ElemType == 2 || info.ElemType == 3
 	switch {
 	case strings.HasPrefix(val, "random:"), val == "random", strings.HasPrefix(val, "zeros:"), val == "zeros":
 		kind, shp, _ := strings.Cut(val, ":")

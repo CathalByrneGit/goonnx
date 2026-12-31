@@ -93,10 +93,13 @@ func ReadNpy(path string) (*Tensor, error) {
 			t.I[i] = int64(int32(binary.LittleEndian.Uint32(data[i*4:])))
 		}
 		return t, nil
-	case "|u1", "|b1":
+	case "|i1", "|u1", "|b1":
 		t := NewInt(shape...)
 		for i := 0; i < n; i++ {
 			t.I[i] = int64(data[i])
+			if descr[1] == "|i1" {
+				t.I[i] = int64(int8(data[i]))
+			}
 		}
 		if descr[1] == "|b1" {
 			t.DType = Bool

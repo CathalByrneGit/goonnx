@@ -85,7 +85,7 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 				at := (b*S+s)*H3 + part*H + h*d
 				return qkv[at : at+d]
 			}
-			if S >= 64 && S%panelW == 0 && d >= panelW && d%panelW == 0 && SIMD() != "generic" {
+			if n.strategy != "row" && S >= 64 && S%panelW == 0 && d >= panelW && d%panelW == 0 && SIMD() != "generic" {
 				attentionTiles(S, d, H, qkv[b*S*H3+h*d:], out.F[b*S*H+h*d:], score, scale, func(q, k int) float32 { return penalty(b, q, k) })
 				continue
 			}

@@ -1,6 +1,7 @@
 package goonnx
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,10 +57,13 @@ type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
 // Model is a loaded, optimised ONNX graph. It is immutable after loading and
 // safe for concurrent Run calls.
 type Model struct {
-	Producer string
-	Opset    int64
-	Inputs   []IOInfo
-	Outputs  []IOInfo
+	source      [32]byte
+	original    *Model
+	tunedShapes [][]int
+	Producer    string
+	Opset       int64
+	Inputs      []IOInfo
+	Outputs     []IOInfo
 	// Metadata holds the model's metadata_props, e.g. the character set of
 	// an OCR model ("character").
 	Metadata map[string]string
@@ -103,7 +107,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		return nil, fmt.Errorf("onnx: parse: %w", err)
 	}
 	m := &Model{
-		Producer: mp.ProducerName,
+		source: sha256.Sum256(b), Producer: mp.ProducerName,
 		Opset:    mp.Opsets[""],
 		Metadata: mp.Metadata,
 		consts:   map[string]*Tensor{},
@@ -332,6 +336,13 @@ func (m *Model) Run(inputs map[string]*Tensor) (map[string]*Tensor, error) {
 
 // RunProfile is Run with optional per-operator timing.
 func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]*Tensor, error) {
+	return m.execute(inputs, prof, nil)
+}
+
+func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor)) (map[string]*Tensor, error) {
+	if m.original != nil && !m.matches(inputs, m.tunedShapes) {
+		return m.original.RunProfile(inputs, prof)
+	}
 	vals := append([]*Tensor(nil), m.plan.initial...)
 	for i, in := range m.Inputs {
 		t, ok := inputs[in.Name]
@@ -372,6 +383,9 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		outs, err := n.fn(n, ins)
 		if err != nil {
 			return nil, fmt.Errorf("onnx: node %s (%s): %w", n.name, n.opType, err)
+		}
+		if observe != nil {
+			observe(i, ins, outs)
 		}
 		if prof != nil {
 			prof[n.opType] += time.Since(start)
