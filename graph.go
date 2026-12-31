@@ -45,6 +45,9 @@ type node struct {
 	packed     []float32
 	bytes      *byteWeights
 	outputType int64
+	bf16       bool
+	bfloat     []uint16
+	strategy   string
 	win        []float32
 }
 
@@ -164,6 +167,12 @@ func uniq(s []string) []string {
 func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error) {
 	var nodes []*node
 	var missing []string
+	bf := map[string]bool{}
+	for _, init := range g.Initializers {
+		if init.DataType == dtBF16 && len(init.Dims) == 2 {
+			bf[init.Name] = true
+		}
+	}
 	for _, np := range g.Nodes {
 		op := np.OpType
 		if np.Domain != "" && np.Domain != "ai.onnx" {
@@ -186,6 +195,9 @@ func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error)
 			name: np.Name, opType: np.OpType, domain: np.Domain,
 			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
 			fn: fn, opset: m.Opset,
+		}
+		if op == "MatMul" && len(n.inputs) > 1 && bf[n.inputs[1]] {
+			n.bf16 = true
 		}
 		if (op == "QLinearConv" || op == "QLinearMatMul") && len(n.inputs) >= 8 {
 			for _, init := range g.Initializers {

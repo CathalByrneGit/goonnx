@@ -31,6 +31,13 @@ func (m *Model) prepareWeights() {
 		if b == nil || len(b.Shape) != 2 {
 			continue
 		}
+		if n.bf16 {
+			if len(b.F) <= left*2 {
+				n.bfloat = packBF(b)
+				left -= (len(b.F) + 1) / 2
+			}
+			continue
+		}
 		trans := n.opType == "Gemm" && n.attrInt("transB", 0) == 1
 		k, cols := b.Shape[0], b.Shape[1]
 		if trans {

@@ -163,7 +163,7 @@ func (m *Model) fuseConvAct() bool {
 		}
 		// Single-use MatMul output can apply the activation after its optional bias.
 		if isAct && len(an.inputs) > 0 && cons[an.inputs[0]] == 1 {
-			if pi, ok := prod[an.inputs[0]]; ok && m.nodes[pi].opType == "MatMul" {
+			if pi, ok := prod[an.inputs[0]]; ok && m.nodes[pi].opType == "MatMul" && !m.nodes[pi].bf16 {
 				mm := m.nodes[pi]
 				aux, _ := mm.aux.(*matmulAux)
 				if aux == nil {
@@ -305,7 +305,7 @@ func (m *Model) fuseMatMulAdd() bool {
 				continue
 			}
 			mm := m.nodes[pi]
-			if mm.opType != "MatMul" || mm.aux != nil {
+			if mm.opType != "MatMul" || mm.bf16 || mm.aux != nil {
 				continue
 			}
 			w, ok := m.consts[mm.inputs[1]]

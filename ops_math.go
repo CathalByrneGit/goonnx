@@ -20,6 +20,9 @@ func init() {
 }
 
 func opMatMul(n *node, in []*Tensor) ([]*Tensor, error) {
+	if n.bf16 {
+		return matmulBF(n, in[0], in[1])
+	}
 	aux, _ := n.aux.(*matmulAux)
 	out, err := matmulBias(in[0], in[1], aux, n.packed)
 	if err != nil {

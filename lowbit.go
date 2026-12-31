@@ -1,0 +1,119 @@
+package goonnx
+
+import "fmt"
+
+func init() { reg("com.microsoft::MatMulNBits", matmulNBits) }
+
+func nibble(x []int64, i int) int64 { return x[i/2] >> uint(4*(i%2)) & 15 }
+
+// Microsoft MatMulNBits stores one packed block per output column and
+// K block. Zero points start on a fresh byte for every column.
+func matmulNBits(n *node, in []*Tensor) ([]*Tensor, error) {
+	k, cols, block := int(n.attrInt("K", 0)), int(n.attrInt("N", 0)), int(n.attrInt("block_size", 0))
+	if n.attrInt("bits", 4) != 4 || k <= 0 || cols <= 0 || block < 16 || block&(block-1) != 0 || len(in) < 3 || in[0] == nil || in[1] == nil || in[2] == nil {
+		return nil, fmt.Errorf("expected 4-bit packed weights with power-of-two block size >=16")
+	}
+	x, w, sc := in[0], in[1], in[2]
+	if x.DType != Float32 || len(x.Shape) < 1 || x.Shape[len(x.Shape)-1] != k {
+		return nil, fmt.Errorf("invalid activation shape or type")
+	}
+	blocks := 1 + (k-1)/block
+	if len(sc.F)/cols != blocks || len(sc.F)%cols != 0 || len(w.I)/(block/2) != len(sc.F) || len(w.I)%(block/2) != 0 {
+		return nil, fmt.Errorf("invalid scale or weight size")
+	}
+	var zp, bias *Tensor
+	if len(in) > 3 {
+		zp = in[3]
+	}
+	if len(in) > 4 && in[4] != nil {
+		return nil, fmt.Errorf("g_idx not supported")
+	}
+	if len(in) > 5 {
+		bias = in[5]
+	}
+	if bias != nil && len(bias.F) != cols {
+		return nil, fmt.Errorf("expected one bias per column")
+	}
+	zbytes := (blocks + 1) / 2
+	if zp != nil && !((zp.DType == Int64 && len(zp.I) == cols*zbytes) || (zp.DType == Float32 && len(zp.F) == len(sc.F))) {
+		return nil, fmt.Errorf("invalid zero points")
+	}
+	shape := append(append([]int(nil), x.Shape[:len(x.Shape)-1]...), cols)
+	y := newFloatRaw(shape...)
+	parallelFor(len(x.F)/k, k*cols, func(lo, hi int) {
+		var lut []float32
+		if n.strategy == "lut" {
+			lut = make([]float32, 16*((k+3)/4))
+		}
+		for i := lo; i < hi; i++ {
+			a := x.F[i*k:][:k]
+			if lut != nil {
+				buildLookup(lut, a)
+			}
+			for j := 0; j < cols; j++ {
+				var sum float32
+				for b := 0; b < blocks; b++ {
+					at := j*blocks + b
+					z := float32(8)
+					if zp != nil {
+						if zp.DType == Int64 {
+							z = float32(nibble(zp.I[j*zbytes:], b))
+						} else {
+							z = zp.F[at]
+						}
+					}
+					data := w.I[at*(block/2):][:block/2]
+					row := a[b*block : min((b+1)*block, k)]
+					var dot float32
+					if lut != nil {
+						dot = lookupDot(lut[b*block*4:], data, len(row), z)
+					} else {
+						for l, v := range row {
+							dot += v * (float32(nibble(data, l)) - z)
+						}
+					}
+					sum += dot * sc.F[at]
+				}
+				if bias != nil {
+					sum += bias.F[j]
+				}
+				y.F[i*cols+j] = sum
+			}
+		}
+	})
+	return []*Tensor{y}, nil
+}
+
+// Each 4-activation group has 16 subset sums. Reuse these across all
+// output columns, one lookup per weight bit plane. Tail lanes are zero.
+func buildLookup(lut, a []float32) {
+	for i := 0; i < len(a); i += 4 {
+		t := lut[i*4:][:16]
+		t[0] = 0
+		for j := 0; j < 4; j++ {
+			v := float32(0)
+			if i+j < len(a) {
+				v = a[i+j]
+			}
+			for l := 0; l < 1<<j; l++ {
+				t[1<<j+l] = t[l] + v
+			}
+		}
+	}
+}
+
+func lookupDot(lut []float32, data []int64, k int, z float32) float32 {
+	var dot float32
+	for i := 0; i < k; i += 4 {
+		t := lut[i*4:][:16]
+		bits := uint32(data[i/2]) | uint32(data[i/2+1])<<8
+		var v float32
+		for p := 0; p < 4; p++ {
+			mask := ((bits & 0x1111) * 0x1248 >> 12) & 15
+			v += float32(int(1)<<p) * t[mask]
+			bits >>= 1
+		}
+		dot += v - z*t[15]
+	}
+	return dot
+}

@@ -422,6 +422,12 @@ func opCast(n *node, in []*Tensor) ([]*Tensor, error) {
 	x := in[0]
 	to := n.attrInt("to", dtFloat)
 	switch to {
+	case dtBF16:
+		out := NewFloat(x.Shape...)
+		for i, v := range x.AsFloat() {
+			out.F[i] = expandBF(roundBF(v))
+		}
+		return []*Tensor{out}, nil
 	case dtFloat, dtDouble, dtFloat16:
 		if x.DType == Float32 {
 			return []*Tensor{x}, nil

@@ -30,6 +30,7 @@ const (
 	dtDouble  = 11
 	dtUint32  = 12
 	dtUint64  = 13
+	dtBF16    = 16
 )
 
 type modelProto struct {
@@ -575,6 +576,21 @@ func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
 		raw = data[off : off+length]
 	}
 	switch tp.DataType {
+	case dtBF16:
+		t := NewFloat(shape...)
+		if (len(raw) > 0 && len(raw)/2 < len(t.F)) || (len(raw) == 0 && len(tp.Int32Data) < len(t.F)) {
+			return nil, fmt.Errorf("short BF16 data")
+		}
+		for i := range t.F {
+			var v uint16
+			if len(raw) > 0 {
+				v = binary.LittleEndian.Uint16(raw[i*2:])
+			} else {
+				v = uint16(tp.Int32Data[i])
+			}
+			t.F[i] = expandBF(v)
+		}
+		return t, nil
 	case dtFloat, dtDouble, dtFloat16:
 		t := NewFloat(shape...)
 		switch {
