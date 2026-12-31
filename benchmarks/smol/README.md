@@ -1,0 +1,33 @@
+# SmolLM2 growing-cache check
+
+[SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M) has 30 layers, nine query heads and three KV heads of width 64. The exporter widens the pinned BF16 weights to FP32 and constructs two opset 23 graphs. Only the incremental graph has past inputs and present outputs. The exporter implements Llama rotary embeddings, RMS normalization, SwiGLU and a tied output projection. Both graphs share the exporter, so this checks execution against ONNX Runtime, without independently verifying the export against Transformers.
+
+ONNX Runtime CPU 1.32.0 selects eight greedy tokens per deterministic input ID sequence. Both Go paths replay those same prefixes. Each comparison covers 393,216 logits per prompt. A violation means absolute error exceeds 1e-5 + 1e-4 × |reference|. The runner exits nonzero on any violation or token disagreement.
+
+## Default build
+
+| Initial tokens | Wrong choices | Full vs ORT violations | Cached vs ORT violations | Cached vs full violations | Full median | Cached median |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 0 | 38 | 25 | 4 | 345 ms | 85 ms |
+| 64 | 0 | 0 | 0 | 0 | 724 ms | 111 ms |
+
+[Raw results](default.jsonl) include maximum absolute error, maximum total variation distance and nanosecond samples. Cached vs ORT probability distance stayed below 0.0000066. The short case failed the strict gate despite matching every token.
+
+These single-thread Go 1.26.1 measurements exclude prefill and include seven model calls per path, always full first, on a shared Linux amd64 machine. They compare cached decoding with recomputing the entire prefix. Both use grouped-query attention. Timing ratios are exploratory and do not isolate the effect of sharing heads.
+
+## Pure Go control
+
+[Pure Go results](purego.jsonl) show exact cached and full-prefix agreement on both prompts. Both paths matched every token but exceeded tolerance against ORT on the same 58 short-prompt logits. The default build’s four internal violations therefore warrant a comparison of single-row and batched arithmetic. This experiment does not identify a specific kernel. Keep the existing tolerance.
+
+## Reproduce
+
+Install numpy, onnx and onnxruntime with opset 23 support. Use a fresh output directory. Position tables cover 256 positions. Weights and generated models stay outside the repository.
+
+```sh
+curl -fL https://huggingface.co/HuggingFaceTB/SmolLM2-135M/resolve/main/model.safetensors -o /tmp/smol.safe
+python3 tools/check_smol.py /tmp/smol.safe /tmp/smol
+go run ./tools/decoder -smol /tmp/smol
+go run -tags purego ./tools/decoder -smol /tmp/smol
+```
+
+The exporter verifies SHA-256 before reading the checkpoint. The two decoder commands are independent diagnostics. Run each even if the other reports a failed gate.

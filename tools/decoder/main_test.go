@@ -15,3 +15,16 @@ func TestProbabilityDistance(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestSmolGate(t *testing.T) {
+	var c comparison
+	// The same absolute error is acceptable at 1 but too large at zero.
+	c.add([]float32{1.00005, 0.00005}, []float32{1, 0})
+	if c.Violations != 1 || math.Abs(c.MaxError-0.00005) > 1e-8 {
+		t.Fatal(c)
+	}
+	c.add([]float32{0, 1}, []float32{0, 0})
+	if c.Violations != 2 || c.MaxError != 1 || c.MaxTV < 0.23 {
+		t.Fatal(c)
+	}
+}

@@ -1,4 +1,4 @@
-// Command decoder checks TinyStories and DistilGPT2 against full-prefix references.
+// Command decoder checks TinyStories, DistilGPT2 and SmolLM2 against full-prefix references.
 package main
 
 import (
@@ -22,11 +22,12 @@ func check(err error) {
 }
 
 func main() {
+	smol := flag.Bool("smol", false, "check SmolLM2 growing caches")
 	distil := flag.Bool("distilgpt2", false, "use DistilGPT2 fixture prompts")
 	rounds := flag.Int("rounds", 4, "alternating pairs per prompt")
 	flag.Parse()
-	if flag.NArg() != 1 || *rounds < 1 {
-		panic("usage: decoder [-distilgpt2] [-rounds n] fixture-directory")
+	if (*smol && *distil) || flag.NArg() != 1 || *rounds < 1 {
+		panic("usage: decoder [-distilgpt2|-smol] [-rounds n] fixture-directory")
 	}
 	root := flag.Arg(0)
 	prompts := []int{4, 225}
@@ -34,6 +35,10 @@ func main() {
 		prompts = []int{4, 11}
 	}
 	onnx.SetThreads(1)
+	if *smol {
+		checkSmol(root)
+		return
+	}
 	model, err := onnx.LoadFile(filepath.Join(root, "fixed.onnx"))
 	check(err)
 	full, err := onnx.LoadFile(filepath.Join(root, "full.onnx"))
