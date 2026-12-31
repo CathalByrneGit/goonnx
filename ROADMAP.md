@@ -68,3 +68,14 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 ## Review cadence
 
 At each monthly review record the revision, reproducible command, raw results, task metrics, remaining risks and a decision to proceed, revise, stop or skip. Keep experiments isolated until they clear their gates. Rebaseline when hardware or dependencies change and retain the prior results for comparison.
+
+## Phase 6 matrix research follow-up
+
+Run `go test -cpu 1 -run '^$' -bench PanelGEMM -count 8` to replay selected M×N×K shapes traced at gemmEpi and dense with the six comparison inputs. Dynamic cases include runtime panel preparation. Prepacked cases prepare weights outside the timer. These diagnostics omit fused output processing. A fixed-size array copy experiment produced mixed results across six dynamic shapes in four paired trials. Production packing stays unchanged.
+
+1. **Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). Test partial 16-column panels first, then horizontal stride two. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
+2. **Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). Compare the existing grouping heuristic with blocked traversal before trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
+3. **Keep fast multiplication experimental.** [FalconGEMM](https://arxiv.org/abs/2605.06057). Our selected shapes have at most 240 rows. Revisit one-level Strassen with fused packing when representative larger shapes arrive. Check cancellation error as well as added memory traffic.
+4. **Evaluate lookup tables separately for low-bit models.** [T-MAC](https://arxiv.org/abs/2407.00088). Compare with lowbit.go using real MatMulNBits exports and include table construction cost.
+
+For each candidate, rerun paired whole-model comparisons across all four families with unchanged numerical tolerances. Treat paper results as hypotheses until reproduced locally.
