@@ -1,5 +1,7 @@
 # goonnx
 
+[CPU comparisons](COMPETITIVE.md) · [Development roadmap](ROADMAP.md)
+
 A pure-Go ONNX inference runtime and CLI. It has no cgo and no `libonnxruntime`, so it builds as a single static binary for Linux, macOS and Windows on amd64 and arm64.
 
 ```sh

@@ -1,0 +1,66 @@
+# A staged CPU inference roadmap
+
+**Decision proposed today** — fund a short reliability and measurement cycle. Make the next investment conditional on repeatable end-to-end improvements. A portable Go runtime is useful even when a native engine wins on throughput. Measure whether startup, deployment size, memory use or predictable latency actually make up the difference for users.
+
+The [competitive baseline](COMPETITIVE.md) covers six networks and nine individual operators. The [earlier measurements](PERFORMANCE.md) compare goonnx with its previous revision. Keep both baselines. They answer different questions.
+
+This is a proposal for a small team, with elapsed time counted from approval. Time windows are indicative and may overlap after a gate passes. Targets are engineering decisions to revisit with evidence, not forecasts or promises. No phase authorizes a release, a hardware purchase or a change to the default precision.
+
+## How to decide
+
+- Use four equally weighted families. Vision includes MobileNetV2 and ResNet-18. OCR includes the detector and recognizer. Embeddings use MiniLM. Speech uses stateful Silero VAD. Keep the LSTM, attention, dense, convolution and integer cases as diagnostics. Expand speech and embedding coverage before making general claims.
+- For each model record warm median and p95 latency, throughput, cold load plus first run, peak memory, allocations, output error and supported shapes. Use matched CPU affinity, precision and threads. Compute a latency ratio by dividing goonnx time by ORT time. Take the geometric mean within each family, then across families. Publish failures as failures. A missing model blocks a gate rather than improving the score.
+- Freeze weights, input hashes, compiler, host, CPU policy and provider settings for each comparison. Test one and four workers on dedicated x86 and physical ARM64 hardware. Repeat across at least five independent, alternating process pairs and two days. Report uncertainty on paired ratios. For release gates, require the upper 95% confidence bound to meet each regression limit. Repeat inconclusive trials before deciding.
+- Compare default, tuned and experimental variants separately. Include calibration cost and first-call latency. Measure break-even calls as extra setup time divided by time saved per call. If no calls are saved, keep the default.
+- Begin with exact integer results and FP32 absolute tolerance 1e-5 plus relative tolerance 1e-4. Check every output, shape and non-finite value. Hold out real data for classification accuracy, OCR character error rate and detection F1, retrieval recall and speech false positives and misses. Agree on per-task acceptance margins before tuning. A tolerance change requires a documented cause and held-out task results.
+
+## Phase 6 — Establish trust (weeks 1–4)
+
+**Deliverable** — a reproducible compatibility and performance report plus prioritized issue list.
+
+1. Reproduce the single-worker baseline on a dedicated host. Add native ORT timings to quantify Python overhead for small calls. Measure the executable size and cold process startup of minimal Go and native applications. Separate model loading, preprocessing, execution and postprocessing.
+2. Run multiple image sizes, MiniLM lengths 16, 64, 128 and 256, and recurrent streams with carried state. Add a detector, a second embedding model, a second speech model and one complete INT8 network. Publish exact versions, licenses, unsupported operators and failures.
+3. Add a fast PR job for Go tests, pure Go, race checks and generated numerical references. Run complete models on a separate scheduled runner. Fuzz model parsing, negative axes, tensor lengths, external data ranges and quantization parameters with memory limits. Audit SIMD bounds and buffer aliases. Make malformed models return errors.
+4. Sample the Go CPU and heap profiles for each family. Split convolution by pointwise, depthwise and other shapes. Trace operators inside If branches. Quantify recurrent weight transforms, tensor conversions and branch allocations before selecting a rewrite.
+
+**Proceed when** all six current networks pass at least three input cases each, no known crash or race remains in the tested paths, repeat medians are stable within 10% and the team can reproduce the baseline from a clean checkout. If the machine is noisy, move the benchmark first. If correctness fails, freeze optimization and reduce the failure to a fixture.
+
+## Phase 7 — Reduce memory traffic (months 2–3)
+
+**Deliverable** — compact constant storage and a measured improvement on complete networks.
+
+- Prototype typed, immutable int8, uint8 and packed INT4 weight storage behind internal accessors. Avoid retaining both int64-expanded and byte-packed constants where all readers allow it. Account for metadata, shared tensors and the existing weight cache. Keep public tensor conversions compatible.
+- For Silero, prepare reusable weights inside If subgraphs and test branch-local lifetime planning against nested control flow and captured views. Reuse state safely across sequential frames and isolate concurrent streams.
+- For vision and OCR, compare direct and packed pointwise kernels, vectorized depthwise rows and removal of redundant layout changes on the observed shapes. For MiniLM, profile the memory and compute cost of projection weights, intermediate tensors and the exported GELU sequence.
+
+**Proceed when** a complete quantized model uses at least 25% less incremental peak memory, two families improve warm median by at least 15% over the frozen Go baseline and no family regresses over 5% in p95. If compact storage increases conversion cost, keep it only for immutable weights with specialized readers. Drop unsuccessful kernels independently.
+
+## Phase 8 — Select kernels with evidence (months 3–6)
+
+**Deliverable** — robust tuning with a small, explainable search space.
+
+- Add candidate block sizes, packing policies, serial thresholds and fusion choices only where profiles establish a bottleneck. Start with a bounded search. Compare it with the best fixed heuristic and an exhaustive offline search on representative shapes.
+- Calibrate on several inputs and validate on held-out lengths, batches and machines. Invalidate plans on incompatible CPU features, runtime builds, model weights and worker budgets. Report why candidates were rejected.
+- Measure concurrency with 1, 4 and 16 callers. Bound total intra-op work. Test scheduler changes against Go's default scheduler and measure tail latency and memory.
+
+**Proceed when** tuning improves held-out median by at least 10% in two families over the best fixed policy, amortizes within 1,000 calls on the target service, and preserves Phase 7 regression limits. Only investigate learned search if it beats the bounded search at equal calibration cost. If heuristics tie, ship the simpler policy.
+
+## Phase 9 — Decide whether to compile models (months 6–9)
+
+**Entry condition** — profiling shows dispatch, shape handling, allocations or repeated preparation account for at least 15% of target latency, or cold startup dominates a documented deployment. Otherwise skip compilation and continue kernel work.
+
+**Deliverable** — an opt-in ahead-of-time prototype for a fixed-shape vision network and a bounded-length encoder. Reuse verified kernels, precompute tensor offsets and serialize prepared weights. Keep dynamic operations on the interpreter. Produce deterministic output and test cross-compilation, binary size, build time and portability. Avoid executing model-supplied code.
+
+**Proceed when** two complete models show either 20% lower end-to-end latency or 30% lower startup time with under 10% extra resident memory, acceptable distribution size and identical validation outcomes. If preparation alone wins, retain a prepared-model cache and stop code generation.
+
+## Phase 10 — Low-bit research and release decision (months 9–12+)
+
+**Entry condition** — at least one real workload is demonstrably bandwidth-limited and a suitable licensed calibration and evaluation set exists. Run this independently of Phase 9 if compilation was skipped.
+
+**Deliverable** — a reproducible comparison of FP32, conventional INT8, direct INT4 and lookup-based inference. Compare bytes moved, dequantization cost, task metrics, energy per inference where measurable and end-to-end latency on both architectures. Test mixed precision or ternary weights only if the simpler approach meets its accuracy budget. Publish negative results and distinguish application of existing work from new research.
+
+**Release decision** — propose a supported deployment profile only after passing the correctness suite and a 24-hour concurrent soak without races, corruption or sustained memory growth. A candidate competitive target is a balanced latency ratio at most 1.5× ORT with no family above 2×, or a separately demonstrated deployment advantage such as 30% less cold-start time or peak memory for a named workload. If neither holds, narrow the supported use case, publish the limits and defer expansion.
+
+## Review cadence
+
+At each monthly review record the revision, reproducible command, raw results, task metrics, remaining risks and a decision to proceed, revise, stop or skip. Keep experiments isolated until they clear their gates. Rebaseline when hardware or dependencies change and retain the prior results for comparison.
