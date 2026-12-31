@@ -10,7 +10,7 @@ ONNX Runtime 1.32.0 recomputed the entire prefix for each greedy choice. The tes
 
 - All 64 greedy choices matched. All cache values passed the FP32 check against ONNX Runtime.
 - The two Go cache modes gave identical logits and live cache values across all four alternating rounds. Go full-prefix recomputation gave identical logits to cached Go decoding.
-- **The strict cross-runtime logit check failed.** At the existing tolerance of 1e-5 absolute plus 1e-4 relative, 1,873 of 1,608,224 logits exceeded tolerance in the short run and 685 in the longer run. The maximum absolute errors were 0.000116 and 0.000063 respectively. Full-prefix Go reproduced both discrepancies. The first operator responsible remains unknown. Compare layer outputs before changing any kernels or acceptance criteria.
+- **The strict cross-runtime logit check failed.** At the existing tolerance of 1e-5 absolute plus 1e-4 relative, 1,873 of 1,608,224 logits exceeded tolerance in the short run and 685 in the longer run. The maximum absolute errors were 0.000116 and 0.000063 respectively. Full-prefix Go reproduced both discrepancies. The [layer trace](trace/README.md) found accumulated differences and no isolated operator failure on four sampled prefixes.
 
 ## Decode measurements
 
