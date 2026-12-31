@@ -132,3 +132,26 @@ sdone:
 	VMOVUPS Y7, 32(DX)
 	VZEROUPPER
 	RET
+
+// A single output row. stride is 16 for packed B, N for ordinary B.
+TEXT ·gemv16AVX(SB), NOSPLIT, $0-40
+	MOVQ k+0(FP), CX
+	MOVQ a+8(FP), SI
+	MOVQ b+16(FP), DI
+	MOVQ stride+24(FP), R8
+	SHLQ $2, R8
+	MOVQ c+32(FP), DX
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+rowloop:
+	VBROADCASTSS (SI), Y2
+	VFMADD231PS (DI), Y2, Y0
+	VFMADD231PS 32(DI), Y2, Y1
+	ADDQ $4, SI
+	ADDQ R8, DI
+	DECQ CX
+	JNZ rowloop
+	VMOVUPS Y0, (DX)
+	VMOVUPS Y1, 32(DX)
+	VZEROUPPER
+	RET

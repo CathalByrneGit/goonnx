@@ -302,6 +302,10 @@ func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o
 			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
 			continue
 		}
+		if p.sw == 1 && p.OW%panelW == 0 && Mg >= 4 && K > 0 && SIMD() != "generic" {
+			convPanels(p, xg, wg, og, par, epi)
+			continue
+		}
 		blocks := (spatial + convColBlock - 1) / convColBlock
 		if !par || blocks < threads() {
 			col := getFloats(K * spatial) // im2col writes all of it
@@ -796,4 +800,50 @@ func opResize(n *node, in []*Tensor) ([]*Tensor, error) {
 		return nil, fmt.Errorf("resize: mode %q not supported", mode)
 	}
 	return []*Tensor{out}, nil
+}
+
+// convPanels lowers each 16-pixel strip directly into the kernel's B
+// layout. The destination stride is the full image, avoiding a copy out.
+func convPanels(p convParams, x, w, out []float32, par bool, epi rowEpi) {
+	m, k, spatial := p.M/p.group, p.Cg*p.KH*p.KW, p.OH*p.OW
+	pfor(par, p.OH, m*k*p.OW/4, func(lo, hi int) {
+		buf := getFloats(k * panelW)
+		defer putFloats(buf)
+		for y := lo; y < hi; y++ {
+			for j := 0; j < p.OW; j += panelW {
+				at := 0
+				for c := 0; c < p.Cg; c++ {
+					for ky := 0; ky < p.KH; ky++ {
+						iy := y*p.sh - p.pt + ky*p.dh
+						if iy < 0 || iy >= p.H {
+							clear(buf[at : at+p.KW*panelW])
+							at += p.KW * panelW
+							continue
+						}
+						row := x[(c*p.H+iy)*p.W:][:p.W]
+						for kx := 0; kx < p.KW; kx++ {
+							ix := j - p.pl + kx*p.dw
+							dst := buf[at : at+panelW]
+							if ix >= 0 && ix+panelW <= p.W {
+								copy(dst, row[ix:ix+panelW])
+							} else {
+								clear(dst)
+								l, r := max(ix, 0), min(ix+panelW, p.W)
+								if l < r {
+									copy(dst[l-ix:], row[l:r])
+								}
+							}
+							at += panelW
+						}
+					}
+				}
+				storePanel(m, k, w, buf, out[y*p.OW+j:], spatial)
+			}
+			if epi != nil {
+				for i := 0; i < m; i++ {
+					epi(i, y*p.OW, out[i*spatial+y*p.OW:][:p.OW])
+				}
+			}
+		}
+	})
 }

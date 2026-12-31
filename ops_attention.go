@@ -38,8 +38,9 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	if w.Shape[0] != D || H3%3 != 0 || H%heads != 0 {
 		return nil, fmt.Errorf("Attention: weight %v for input %v and %d heads", w.Shape, x.Shape, heads)
 	}
-	qkv := make([]float32, B*S*H3)
-	gemm(B*S, H3, D, x.AsFloat(), w.AsFloat(), qkv, false, true)
+	qkv := getFloats(B * S * H3)
+	defer putFloats(qkv)
+	dense(B*S, H3, D, x.AsFloat(), w.AsFloat(), n.packed, qkv, nil)
 	if bias != nil {
 		bf := bias.AsFloat()
 		for i := range qkv {
@@ -76,13 +77,17 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	out := NewFloat(B, S, H)
 	d := H / heads
 	scale := float32(1 / math.Sqrt(float64(d)))
-	parallelFor(B*heads, B*heads*S*S*d, func(lo, hi int) {
+	parallelFor(B*heads, S*S*d, func(lo, hi int) {
 		score := make([]float64, S)
 		for bh := lo; bh < hi; bh++ {
 			b, h := bh/heads, bh%heads
 			row := func(s, part int) []float32 {
 				at := (b*S+s)*H3 + part*H + h*d
 				return qkv[at : at+d]
+			}
+			if S >= 64 && S%panelW == 0 && d >= panelW && d%panelW == 0 && SIMD() != "generic" {
+				attentionTiles(S, d, H, qkv[b*S*H3+h*d:], out.F[b*S*H+h*d:], score, scale, func(q, k int) float32 { return penalty(b, q, k) })
+				continue
 			}
 			for q := range S {
 				qv := row(q, 0)
@@ -111,4 +116,51 @@ func opAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 		}
 	})
 	return []*Tensor{out}, nil
+}
+
+// attentionTiles reuses each head's packed K and V across query strips.
+// Only a strip of scores is materialized. Keep normalization in float64
+// as in the scalar path, including finite mask penalties.
+func attentionTiles(s, d, h int, qkv, out []float32, score []float64, scale float32, mask func(int, int) float32) {
+	const tile = 16
+	buf := getFloats(2*s*d + tile*s)
+	defer putFloats(buf)
+	keys, values, weights := buf[:s*d], buf[s*d:2*s*d], buf[2*s*d:]
+	for j := 0; j < s; j += panelW {
+		for i := 0; i < panelW; i++ {
+			row := qkv[(j+i)*3*h:]
+			for l, v := range row[h : h+d] {
+				keys[j*d+l*panelW+i] = v
+			}
+			for l := 0; l < d; l += panelW {
+				copy(values[l*s+(j+i)*panelW:][:panelW], row[2*h+l:][:panelW])
+			}
+		}
+	}
+	for q := 0; q < s; q += tile {
+		for j := 0; j < s; j += panelW {
+			for r := 0; r < tile; r += 4 {
+				kern4x16Store(d, qkv[(q+r)*3*h:], 3*h, keys[j*d:], weights[r*s+j:], s)
+			}
+		}
+		for r := 0; r < tile; r++ {
+			w := weights[r*s:][:s]
+			top := math.Inf(-1)
+			for i, v := range w {
+				score[i] = float64(v*scale + mask(q+r, i))
+				top = math.Max(top, score[i])
+			}
+			sum := 0.0
+			for i, v := range score {
+				score[i] = math.Exp(v - top)
+				sum += score[i]
+			}
+			for i, v := range score {
+				w[i] = float32(v / sum)
+			}
+		}
+		for j := 0; j < d; j += panelW {
+			storePanel(tile, s, weights, values[j*s:], out[q*h+j:], h)
+		}
+	}
 }

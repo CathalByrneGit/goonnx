@@ -101,6 +101,29 @@ func gemmEpi(M, N, K int, A, B, C []float32, accumulate, par bool, epi rowEpi) {
 	if M == 0 || N == 0 {
 		return
 	}
+	if M < 4 && K > 0 && N >= panelW && !accumulate && SIMD() != "generic" {
+		pfor(par, (N+panelW-1)/panelW, M*K*panelW/4+1, func(lo, hi int) {
+			start, end := lo*panelW, min(N, hi*panelW)
+			for i := 0; i < M; i++ {
+				a := A[i*K:][:K]
+				c := C[i*N:][:N]
+				j := start
+				for ; j+panelW <= end; j += panelW {
+					storeRow(a, B[j:], N, c[j:j+panelW])
+				}
+				if j < end {
+					clear(c[j:end])
+					for l, v := range a {
+						axpy(c[j:end], B[l*N+j:], v)
+					}
+				}
+				if epi != nil {
+					epi(i, start, c[start:end])
+				}
+			}
+		})
+		return
+	}
 	if K == 0 || M < 4 || N < panelW {
 		if !accumulate {
 			clear(C[:M*N])

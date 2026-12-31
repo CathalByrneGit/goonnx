@@ -42,3 +42,16 @@ func SIMD() string {
 	}
 	return "generic"
 }
+
+//go:noescape
+func gemv16AVX(k int, a, b *float32, stride int, c *float32)
+
+func gemvSIMD(a, b []float32, stride int, c []float32) bool {
+	if !hasAVX2FMA || len(a) == 0 {
+		return false
+	}
+	_ = b[(len(a)-1)*stride+15]
+	_ = c[15]
+	gemv16AVX(len(a), &a[0], &b[0], stride, &c[0])
+	return true
+}

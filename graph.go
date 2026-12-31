@@ -41,7 +41,8 @@ type node struct {
 	fn      opFunc
 	opset   int64
 	// cache for op-specific precomputation (e.g. packed weights); set at load.
-	aux any
+	aux    any
+	packed []float32
 }
 
 type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
@@ -244,6 +245,7 @@ func (m *Model) anyOutputIsGraphOutput(n *node) bool {
 
 // prepare lets ops precompute data from constant inputs (e.g. weight packing).
 func (m *Model) prepare() {
+	m.prepareWeights()
 	for _, n := range m.nodes {
 		if p, ok := preparers[n.opType]; ok {
 			p(n, m.consts)

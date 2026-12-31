@@ -1,0 +1,128 @@
+package goonnx
+
+import (
+	"math"
+	"testing"
+)
+
+func checkKernel(t *testing.T, got, want []float32) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("length %d want %d", len(got), len(want))
+	}
+	for i, v := range got {
+		if diff := math.Abs(float64(v - want[i])); !(diff <= 1e-5) {
+			t.Fatalf("[%d] got %g want %g", i, v, want[i])
+		}
+	}
+}
+
+func TestPreparedDense(t *testing.T) {
+	for _, n := range []int{16, 31, 64, 80} {
+		const k = 257
+		w := benchTensor(k, n)
+		for _, trans := range []bool{false, true} {
+			b := w
+			op := &node{opType: "Gemm", inputs: []string{"x", "w"}}
+			if trans {
+				b = FromFloats(transpose2D(w.F, k, n), n, k)
+				op.attrs = map[string]*attrProto{"transB": {I: 1}}
+			}
+			model := Model{nodes: []*node{op}, consts: map[string]*Tensor{"w": b}}
+			model.prepare()
+			if (op.packed != nil) != (n%16 == 0) {
+				t.Fatal("unexpected packing")
+			}
+			for _, m := range []int{1, 2, 3, 4, 7, 32} {
+				a := benchTensor(m, k)
+				want := make([]float32, m*n)
+				gemmScalar(m, n, k, a.F, w.F, want, false)
+				got, err := opGemm(op, []*Tensor{a, b})
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkKernel(t, got[0].F, want)
+				raw := make([]float32, len(want))
+				sgemm(m, n, k, a.F, w.F, raw, false)
+				checkKernel(t, raw, want)
+			}
+		}
+	}
+}
+
+func TestPackedBias(t *testing.T) {
+	model := matmulAddModel(false)
+	w, b := benchTensor(128, 128), benchTensor(128)
+	model.consts["W"], model.consts["b"] = w, b
+	model.fuse()
+	model.prepare()
+	model.computeLastUse()
+	if len(model.nodes) != 1 || model.nodes[0].packed == nil {
+		t.Fatal("expected packed fused MatMul")
+	}
+	x := benchTensor(2, 7, 128)
+	want := make([]float32, 14*128)
+	gemmScalar(14, 128, 128, x.F, w.F, want, false)
+	for i := range want {
+		want[i] += b.F[i%128]
+	}
+	for range 4 {
+		t.Run("shared", func(t *testing.T) {
+			t.Parallel()
+			got, err := model.Run(map[string]*Tensor{"X": x})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkKernel(t, got["Y"].F, want)
+		})
+	}
+}
+
+func TestConvPanels(t *testing.T) {
+	p := convParams{N: 1, C: 5, Cg: 5, M: 7, H: 9, W: 32, OH: 5, OW: 32, KH: 3, KW: 3, sh: 2, sw: 1, dh: 1, dw: 2, pt: 1, pl: 2, pb: 1, pr: 2, group: 1}
+	x, w := benchTensor(5, 9, 32), benchTensor(7, 5, 3, 3)
+	col := make([]float32, 45*160)
+	im2col(p, x.F, col, 0, 160)
+	want, got := make([]float32, 7*160), make([]float32, 7*160)
+	gemmScalar(7, 160, 45, w.F, col, want, false)
+	convPanels(p, x.F, w.F, got, true, func(i, j int, row []float32) {
+		for l := range row {
+			row[l] += float32(i + j + l)
+		}
+	})
+	for i := range want {
+		want[i] += float32(i/160 + i%160)
+	}
+	checkKernel(t, got, want)
+}
+
+func TestAttentionTiles(t *testing.T) {
+	const s, d, h = 64, 32, 96
+	qkv := benchTensor(s, 3*h).F[d:]
+	out, want := make([]float32, s*h), make([]float32, s*h)
+	mask := func(q, k int) float32 {
+		if k > q {
+			return -10000
+		}
+		return 0
+	}
+	attentionTiles(s, d, h, qkv, out, make([]float64, s), 0.125, mask)
+	for q := range s {
+		sum := 0.0
+		for k := 0; k <= q; k++ {
+			var dot float32
+			for i := range d {
+				dot += qkv[q*3*h+i] * qkv[k*3*h+h+i]
+			}
+			v := math.Exp(float64(dot) * 0.125)
+			sum += v
+			for i := range d {
+				want[q*h+i] += float32(v) * qkv[k*3*h+2*h+i]
+			}
+		}
+		for i := range d {
+			want[q*h+i] /= float32(sum)
+		}
+	}
+	checkKernel(t, out, want)
+}

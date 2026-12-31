@@ -24,18 +24,18 @@ func opMatMul(n *node, in []*Tensor) ([]*Tensor, error) {
 	if a, ok := n.aux.(*matmulAux); ok {
 		bias = a.bias
 	}
-	out, err := matmulBias(in[0], in[1], bias)
+	out, err := matmulBias(in[0], in[1], bias, n.packed)
 	if err != nil {
 		return nil, err
 	}
 	return []*Tensor{out}, nil
 }
 
-func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil) }
+func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil, nil) }
 
 // matmulBias is matmul adding bias (over the last axis, nil for none) to each
 // output row as gemm finishes it.
-func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
+func matmulBias(a, b *Tensor, bias, packed []float32) (*Tensor, error) {
 	var epi rowEpi
 	if bias != nil {
 		epi = func(_, j0 int, c []float32) {
@@ -71,7 +71,7 @@ func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
 	nb := numel(batch)
 	if len(batchB) == 0 || numel(batchB) == 1 && len(batchA) >= len(batchB) && equalShape(batch, batchA) {
 		// fold A's batch into rows: one big GEMM
-		gemmEpi(nb*M, N, K, af, bf, out.F, false, true, epi)
+		dense(nb*M, N, K, af, bf, packed, out.F, epi)
 	} else {
 		sa, sb := bstrides(batchA, batch), bstrides(batchB, batch)
 		idx := make([]int, len(batch))
@@ -127,7 +127,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 	if n.attrInt("transB", 0) == 1 {
 		if cached, ok := n.aux.([]float32); ok {
 			bf = cached
-		} else {
+		} else if n.packed == nil {
 			bf = transpose2D(bf, K2, N)
 		}
 		K2, N = N, K2
@@ -136,7 +136,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 		return nil, fmt.Errorf("gemm: shape mismatch")
 	}
 	out := newFloatRaw(M, N) // sgemm writes all of C
-	sgemm(M, N, K, af, bf, out.F, false)
+	dense(M, N, K, af, bf, n.packed, out.F, nil)
 	if alpha != 1 {
 		for i := range out.F {
 			out.F[i] *= alpha
@@ -157,7 +157,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 
 func init() {
 	preparers["Gemm"] = func(n *node, consts map[string]*Tensor) {
-		if n.attrInt("transB", 0) != 1 {
+		if n.packed != nil || n.attrInt("transB", 0) != 1 {
 			return
 		}
 		if b, ok := consts[n.inputs[1]]; ok {
