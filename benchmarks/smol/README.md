@@ -74,3 +74,27 @@ After generating the fixture, run the following. The verbose test emits trace ro
 python3 tools/trace_smol.py /tmp/smol
 GOONNX_SMOL_REPLAY=/tmp/smol go test -count=1 -cpu 1 -run '^TestSmolReplay$' -v
 ```
+
+## Independent FP64 decoder
+
+The [NumPy decoder](../../tools/smol_fp64.py) reads the original BF16 checkpoint directly. It computes all 30 layers with FP64 arithmetic, explicitly repeats KV heads, and evaluates eight successive prefixes together under a causal mask. A separate pass with the suffix removed checks the first prediction to absolute tolerance 1e-10. This is a higher-precision numerical reference for the same weights and token sequences.
+
+The primary comparison rounds RoPE constants and RMSNorm epsilon to match storage in the exported graph. Recomputing those constants in FP64 gave the same violation counts. Both runtimes matched the FP64 greedy choice at all 16 positions.
+
+| Initial tokens | Go mean absolute error | ORT mean absolute error | Go vs FP64 violations | ORT vs FP64 violations |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 9.32e-6 | 5.11e-6 | 5 | 6 |
+| 64 | 1.16e-5 | 5.65e-6 | 0 | 0 |
+
+Each row covers 393,216 logits. ORT has lower average and maximum error for both prompts. The violation count depends on each reference magnitude, so it can favor a different runtime.
+
+Of the original 25 Go vs ORT disagreements, both passed against FP64 on 17, only Go failed on three, only ORT failed on four, and both failed on one. Go was closer on 10 and ORT on 15. Two values can each fall within tolerance of FP64 while differing by more than the tolerance from each other. The strict cross-runtime check remains open.
+
+[Aggregate results](fp64.csv) and [all positions exceeding any of the three comparisons](disagreements.csv) use the original 1e-5 absolute and 1e-4 relative tolerances. The per-position file uses zero-based vocabulary indices. Both files include both constant modes.
+
+After exporting the fixture, run the Go command first. It writes both output arrays before returning a failing status for the known strict comparison. Run the independent comparison separately once both files are present.
+
+```sh
+go run ./tools/decoder -smol -dump-logits /tmp/smol
+OPENBLAS_NUM_THREADS=1 python3 tools/smol_fp64.py /tmp/smol.safe /tmp/smol /tmp/smol-report
+```

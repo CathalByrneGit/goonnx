@@ -31,7 +31,7 @@ func (c *comparison) add(got, ref []float32) {
 	c.MaxTV = math.Max(c.MaxTV, probabilityDistance(got, ref))
 }
 
-func checkSmol(root string) {
+func checkSmol(root string, dump bool) {
 	full, err := onnx.LoadFile(filepath.Join(root, "full.onnx"))
 	check(err)
 	cached, err := onnx.LoadFile(filepath.Join(root, "cached.onnx"))
@@ -45,6 +45,7 @@ func checkSmol(root string) {
 		}
 		tokens, refs := read("tokens").I, read("logits").F
 		const vocab = 49152
+		var saved *onnx.Tensor
 		steps := len(tokens) - prompt
 		if steps != 8 || len(refs) != steps*vocab {
 			panic("invalid fixture")
@@ -55,6 +56,9 @@ func checkSmol(root string) {
 		}
 		inputs := func(start, end int) map[string]*onnx.Tensor {
 			return map[string]*onnx.Tensor{"ids": onnx.FromInts(tokens[start:end], 1, end-start), "pos": onnx.FromInts(pos[start:end], 1, end-start)}
+		}
+		if dump {
+			saved = onnx.NewFloat(steps, vocab)
 		}
 		var cache [60]*onnx.Tensor
 		for i := range cache {
@@ -90,6 +94,9 @@ func checkSmol(root string) {
 				cache[i] = t
 			}
 			x, y, ref := f["logits"].F, c["logits"].F, refs[step*vocab:][:vocab]
+			if dump {
+				copy(saved.F[step*vocab:][:vocab], x)
+			}
 			fullORT.add(x, ref)
 			cachedORT.add(y, ref)
 			consistency.add(y, x)
@@ -97,6 +104,9 @@ func checkSmol(root string) {
 				wrong++
 			}
 			start = end
+		}
+		if dump {
+			check(onnx.WriteNpy(filepath.Join(root, fmt.Sprintf("go_logits%d.npy", prompt)), saved))
 		}
 		check(json.NewEncoder(os.Stdout).Encode(map[string]any{
 			"prompt": prompt, "steps": steps, "wrong_tokens": wrong,

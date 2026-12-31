@@ -23,11 +23,12 @@ func check(err error) {
 
 func main() {
 	smol := flag.Bool("smol", false, "check SmolLM2 growing caches")
+	dump := flag.Bool("dump-logits", false, "save full-prefix Go logits in the SmolLM2 fixture directory")
 	distil := flag.Bool("distilgpt2", false, "use DistilGPT2 fixture prompts")
 	rounds := flag.Int("rounds", 4, "alternating pairs per prompt")
 	flag.Parse()
-	if (*smol && *distil) || flag.NArg() != 1 || *rounds < 1 {
-		panic("usage: decoder [-distilgpt2|-smol] [-rounds n] fixture-directory")
+	if (*dump && !*smol) || (*smol && *distil) || flag.NArg() != 1 || *rounds < 1 {
+		panic("usage: decoder [-distilgpt2|-smol [-dump-logits]] [-rounds n] fixture-directory")
 	}
 	root := flag.Arg(0)
 	prompts := []int{4, 225}
@@ -36,7 +37,7 @@ func main() {
 	}
 	onnx.SetThreads(1)
 	if *smol {
-		checkSmol(root)
+		checkSmol(root, *dump)
 		return
 	}
 	model, err := onnx.LoadFile(filepath.Join(root, "fixed.onnx"))
