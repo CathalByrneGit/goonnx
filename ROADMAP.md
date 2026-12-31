@@ -45,6 +45,8 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 7 — Reduce memory traffic (months 2–3)
 
+[Causal attention](benchmarks/KV.md) now supports explicit FP32 past and present tensors. Measure prefix copying at longer contexts. Test an opt-in caller-owned buffer with independent request lifetimes before adding any bounded window.
+
 The [external weight loader](benchmarks/external/README.md) now reads only each initializer range. MobileNetV2 peak process memory fell 33% on the shared-file fixture. The [compact loader](benchmarks/compact/README.md) reduced incremental peak by 26.1% on a mixed-precision MiniLM export. The warm latency and p95 gates remain open.
 
 **Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). The [partial-panel experiment](benchmarks/PANELS.md) is available through tuning. Test horizontal stride two separately. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
@@ -58,6 +60,8 @@ The [external weight loader](benchmarks/external/README.md) now reads only each 
 **Proceed when** a complete quantized model uses at least 25% less incremental peak memory, two families improve warm median by at least 15% over the frozen Go baseline and no family regresses over 5% in p95. If compact storage increases conversion cost, keep it only for immutable weights with specialized readers. Drop unsuccessful kernels independently.
 
 ## Phase 8 — Select kernels with evidence (months 3–6)
+
+Benchmark grouped-query attention and lower-precision cache storage separately. Validate incremental logits against full prefixes, including mixed prefill lengths and window boundaries.
 
 **Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). The [first blocked traversal experiment](benchmarks/cache/README.md) produced mixed results. Keep the existing heuristic. The [isolated schedules](benchmarks/cache/README.md#isolating-dynamic-and-prepacked-traversal) showed no repeatable OCR gain on the shared host. Require dedicated-host replication before adding shape rules or trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
 
@@ -73,6 +77,8 @@ The [external weight loader](benchmarks/external/README.md) now reads only each 
 
 ## Phase 9 — Decide whether to compile models (months 6–9)
 
+If the compilation gate passes, plan per-layer cache lifetime and reuse from explicit graph dependencies. Require a branch-safe fallback when a prefix is shared.
+
 If the entry condition holds, specialize only measured winners from Phase 8. Compare precomputed panel offsets and static scratch allocation with the same kernels under runtime tuning.
 
 **Entry condition** — profiling shows dispatch, shape handling, allocations or repeated preparation account for at least 15% of target latency, or cold startup dominates a documented deployment. Otherwise skip compilation and continue kernel work.
@@ -82,6 +88,8 @@ If the entry condition holds, specialize only measured winners from Phase 8. Com
 **Proceed when** two complete models show either 20% lower end-to-end latency or 30% lower startup time with under 10% extra resident memory, acceptable distribution size and identical validation outcomes. If preparation alone wins, retain a prepared-model cache and stop code generation.
 
 ## Phase 10 — Low-bit research and release decision (months 9–12+)
+
+Evaluate [LastKV](https://github.com/Zefan-Cai/LastKV) only with a compatible checkpoint and export. Preserve local windows and donor-layer dependencies. Compare total memory, long-context quality and latency with ordinary decoding. Never substitute shared layers in a conventional model without validation.
 
 **Evaluate lookup tables separately for low-bit models.** [T-MAC](https://arxiv.org/abs/2407.00088). Compare with lowbit.go using real MatMulNBits exports and include table construction cost.
 
