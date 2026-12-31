@@ -181,7 +181,7 @@ func (s *rnnSpec) project(n *node, d int, W []float32, bias []float32) []float32
 	G := s.gates * s.hidden
 	wt := n.recurrentMatrix(d, 0, W, G, s.input) // [input, G]
 	out := make([]float32, s.seq*s.batch*G)
-	sgemm(s.seq*s.batch, G, s.input, s.x, wt, out, false)
+	wt.multiply(s.seq*s.batch, G, s.input, s.x, out, true)
 	if bias != nil {
 		for r := 0; r < s.seq*s.batch; r++ {
 			row := out[r*G : (r+1)*G]
@@ -328,7 +328,7 @@ func opLSTM(n *node, in []*Tensor) ([]*Tensor, error) {
 		hs, cs := s.initial(initH, d), s.initial(initC, d)
 		gates := make([]float32, s.batch*G)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, G, H, hs, rt, gates)
+			rt.multiply(s.batch, G, H, hs, gates, false)
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
 					continue // past this entry's length: state held, output zero
@@ -400,9 +400,9 @@ func opGRU(n *node, in []*Tensor) ([]*Tensor, error) {
 		hr := make([]float32, s.batch*H)
 		tmp := make([]float32, s.batch*H)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, 2*H, H, hs, rzr, zr)
+			rzr.multiply(s.batch, 2*H, H, hs, zr, false)
 			if lbr {
-				sgemmSerial(s.batch, H, H, hs, rh, hr) // Ht-1·Rhᵀ
+				rh.multiply(s.batch, H, H, hs, hr, false) // Ht-1·Rhᵀ
 			}
 			// z and r per entry, then the candidate
 			zs := make([]float32, s.batch*H)
@@ -424,7 +424,7 @@ func opGRU(n *node, in []*Tensor) ([]*Tensor, error) {
 				}
 			}
 			if !lbr {
-				sgemmSerial(s.batch, H, H, tmp, rh, hr)
+				rh.multiply(s.batch, H, H, tmp, hr, false)
 			}
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
@@ -484,7 +484,7 @@ func opRNN(n *node, in []*Tensor) ([]*Tensor, error) {
 		hs := s.initial(initH, d)
 		g := make([]float32, s.batch*H)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, H, H, hs, rt, g)
+			rt.multiply(s.batch, H, H, hs, g, false)
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
 					continue
@@ -505,9 +505,35 @@ func opRNN(n *node, in []*Tensor) ([]*Tensor, error) {
 	return []*Tensor{y, st[0]}, nil
 }
 
+type recurrentWeight struct {
+	data   []float32
+	packed bool
+}
+
+func recurrentLayout(src []float32, rows, cols int) recurrentWeight {
+	if rows%panelW == 0 && rows*cols >= 4096 {
+		return recurrentWeight{data: packWeights(src, cols, rows, true), packed: true}
+	}
+	return recurrentWeight{data: transpose2D(src, rows, cols)}
+}
+
+func (w recurrentWeight) multiply(m, n, k int, a, out []float32, par bool) {
+	if !w.packed {
+		gemm(m, n, k, a, w.data, out, false, par)
+		return
+	}
+	if par {
+		dense(m, n, k, a, nil, w.data, out, nil)
+		return
+	}
+	for j := 0; j < n; j += panelW {
+		storePanel(m, k, a, w.data[j*k:], out[j:], n)
+	}
+}
+
 // The GRU candidate gate uses a separate projection from reset/update.
 type recurrentWeights struct {
-	w, r, candidate [2][]float32
+	w, r, candidate [2]recurrentWeight
 }
 
 func (n *node) prepareRecurrent(consts map[string]*Tensor, left *int) {
@@ -528,12 +554,12 @@ func (n *node) prepareRecurrent(consts map[string]*Tensor, left *int) {
 			src := slice3(t, d, rows*cols)
 			switch {
 			case i == 1:
-				cache.w[d] = transpose2D(src, rows, cols)
+				cache.w[d] = recurrentLayout(src, rows, cols)
 			case n.opType == "GRU":
-				cache.r[d] = transpose2D(src, 2*cols, cols)
-				cache.candidate[d] = transpose2D(src[2*cols*cols:], cols, cols)
+				cache.r[d] = recurrentLayout(src, 2*cols, cols)
+				cache.candidate[d] = recurrentLayout(src[2*cols*cols:], cols, cols)
 			default:
-				cache.r[d] = transpose2D(src, rows, cols)
+				cache.r[d] = recurrentLayout(src, rows, cols)
 			}
 		}
 		*left -= len(t.F)
@@ -541,12 +567,12 @@ func (n *node) prepareRecurrent(consts map[string]*Tensor, left *int) {
 	n.aux = cache
 }
 
-func (n *node) recurrentMatrix(d, part int, src []float32, rows, cols int) []float32 {
+func (n *node) recurrentMatrix(d, part int, src []float32, rows, cols int) recurrentWeight {
 	if cache, ok := n.aux.(*recurrentWeights); ok {
-		w := [3][]float32{cache.w[d], cache.r[d], cache.candidate[d]}[part]
-		if w != nil && len(w) == rows*cols {
+		w := [3]recurrentWeight{cache.w[d], cache.r[d], cache.candidate[d]}[part]
+		if w.data != nil && len(w.data) == rows*cols {
 			return w
 		}
 	}
-	return transpose2D(src, rows, cols)
+	return recurrentLayout(src, rows, cols)
 }
