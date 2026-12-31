@@ -23,7 +23,7 @@ Each prefix has 50,257 logits. FP64 uses NumPy to evaluate the same exported wei
 
 ## Higher-precision experiment
 
-The [experimental patch](wide.patch) widened dot products and weighted value accumulation in row attention to FP64. Across the same 64 greedy choices, [logit violations](wide.jsonl) rose from 2,558 to 2,939. Cached and uncached Go logits remained identical. Keep the existing implementation. The next useful numerical test is to compare normalization and residual accumulation schemes against FP64 on independent prompts, retaining both original and instrumented graphs as controls.
+The [experimental patch](wide.patch) widened dot products and weighted value accumulation in row attention to FP64. Across the same 64 greedy choices, [logit violations](wide.jsonl) rose from 2,558 to 2,939. Cached and uncached Go logits remained identical. Keep the existing implementation. The [follow-up](../rounding/README.md) compares normalization and residual rounding on independent prompts.
 
 ## Reproduce
 
