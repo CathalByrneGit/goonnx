@@ -39,11 +39,7 @@ type activation struct {
 func (a activation) apply(x []float32) {
 	switch a.kind {
 	case actRelu:
-		for i, v := range x {
-			if v < 0 {
-				x[i] = 0
-			}
-		}
+		reluSlice(x, x)
 	case actSigmoid:
 		for i, v := range x {
 			x[i] = sigmoid(v)

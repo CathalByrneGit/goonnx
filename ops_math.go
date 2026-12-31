@@ -138,9 +138,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 	out := newFloatRaw(M, N) // sgemm writes all of C
 	dense(M, N, K, af, bf, n.packed, out.F, nil)
 	if alpha != 1 {
-		for i := range out.F {
-			out.F[i] *= alpha
-		}
+		scaleSlice(out.F, alpha)
 	}
 	if len(in) > 2 && in[2] != nil && beta != 0 {
 		c := in[2]
@@ -208,6 +206,10 @@ func softmax(n *node, x *Tensor, logOut bool) ([]*Tensor, error) {
 				}
 			} else {
 				inv := float32(1 / s)
+				if inner == 1 {
+					scaleSlice(out.F[base:base+length], inv)
+					continue
+				}
 				for k := 0; k < length; k++ {
 					out.F[base+k*inner] *= inv
 				}
@@ -442,7 +444,12 @@ func opLayerNorm(n *node, in []*Tensor) ([]*Tensor, error) {
 				v += d * d
 			}
 			inv := 1 / math.Sqrt(v/float64(inner)+eps)
-			for i, a := range src {
+			start := 0
+			if bias != nil {
+				start = vectorNorm(dst, src, scale.F, bias.F, mean, inv)
+			}
+			for i := start; i < len(src); i++ {
+				a := src[i]
 				y := float32((float64(a) - mean) * inv)
 				y *= scale.F[i%len(scale.F)]
 				if bias != nil {
