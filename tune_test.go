@@ -59,3 +59,13 @@ func TestTuningRoundTrip(t *testing.T) {
 		t.Fatal("accepted stale profile")
 	}
 }
+
+func TestExternalWeightIdentity(t *testing.T) {
+	a, b := &Model{consts: map[string]*Tensor{}}, &Model{consts: map[string]*Tensor{}}
+	desc := &tensorProto{Name: "w", DataLoc: 1}
+	a.addInitializer(desc, FromFloats([]float32{1, 2}, 1, 2))
+	b.addInitializer(desc, FromFloats([]float32{1, 3}, 1, 2))
+	if a.source == b.source {
+		t.Fatal("external weights missing from tuning identity")
+	}
+}

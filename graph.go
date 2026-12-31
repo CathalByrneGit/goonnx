@@ -2,6 +2,7 @@ package goonnx
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		if err != nil {
 			return nil, err
 		}
-		m.consts[init.Name] = t
+		m.addInitializer(init, t)
 	}
 	for _, in := range g.Inputs {
 		if _, isInit := m.consts[in.Name]; isInit {
@@ -153,6 +154,25 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 	return m, nil
 }
 
+// Include external weight contents in the tuning key. The protobuf
+// itself contains only the external path and offsets.
+func (m *Model) addInitializer(init *tensorProto, t *Tensor) {
+	m.consts[init.Name] = t
+	if init.DataLoc != 1 {
+		return
+	}
+	h := sha256.New()
+	h.Write(m.source[:])
+	const block = 4096
+	for i := 0; i < len(t.F); i += block {
+		binary.Write(h, binary.LittleEndian, t.F[i:min(i+block, len(t.F))])
+	}
+	for i := 0; i < len(t.I); i += block {
+		binary.Write(h, binary.LittleEndian, t.I[i:min(i+block, len(t.I))])
+	}
+	copy(m.source[:], h.Sum(nil))
+}
+
 func uniq(s []string) []string {
 	seen := map[string]bool{}
 	var out []string
@@ -171,11 +191,19 @@ func uniq(s []string) []string {
 func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error) {
 	var nodes []*node
 	var missing []string
-	bf := map[string]bool{}
+	// Runtime integers use int64 storage. Preserve declared zero-point
+	// signedness even when a Constant node is folded away.
+	types := make(map[string]int64)
+	bf := make(map[string]bool)
+	for _, v := range g.Inputs {
+		types[v.Name] = v.ElemType
+	}
+	for _, v := range g.Outputs {
+		types[v.Name] = v.ElemType
+	}
 	for _, init := range g.Initializers {
-		if init.DataType == dtBF16 && len(init.Dims) == 2 {
-			bf[init.Name] = true
-		}
+		types[init.Name] = init.DataType
+		bf[init.Name] = init.DataType == dtBF16 && len(init.Dims) == 2
 	}
 	for _, np := range g.Nodes {
 		op := np.OpType
@@ -200,32 +228,23 @@ func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error)
 			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
 			fn: fn, opset: m.Opset,
 		}
+		if op == "Constant" && len(n.outputs) == 1 {
+			if attr := n.attrs["value"]; attr != nil && attr.T != nil {
+				types[n.outputs[0]] = attr.T.DataType
+				bf[n.outputs[0]] = attr.T.DataType == dtBF16 && len(attr.T.Dims) == 2
+			}
+		}
 		if op == "MatMul" && len(n.inputs) > 1 && bf[n.inputs[1]] {
 			n.bf16 = true
 		}
 		if (op == "QLinearConv" || op == "QLinearMatMul") && len(n.inputs) >= 8 {
-			for _, init := range g.Initializers {
-				if init.Name == n.inputs[7] {
-					n.outputType = init.DataType
-				}
-			}
-			for _, v := range g.Inputs {
-				if v.Name == n.inputs[7] {
-					n.outputType = v.ElemType
-				}
-			}
-			for _, v := range g.Outputs {
-				if len(n.outputs) > 0 && v.Name == n.outputs[0] {
-					n.outputType = v.ElemType
-				}
+			n.outputType = types[n.inputs[7]]
+			if n.outputType == 0 && len(n.outputs) > 0 {
+				n.outputType = types[n.outputs[0]]
 			}
 		}
-		if op == "QuantizeLinear" && len(np.Inputs) > 2 {
-			for _, init := range g.Initializers {
-				if init.Name == np.Inputs[2] {
-					n.aux = init.DataType
-				}
-			}
+		if op == "QuantizeLinear" && len(n.inputs) > 2 {
+			n.aux = types[n.inputs[2]]
 		}
 		nodes = append(nodes, n)
 	}
