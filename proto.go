@@ -600,17 +600,25 @@ func (tp *tensorProto) readExternal(baseDir string, size int) ([]byte, error) {
 	return data, err
 }
 
-// toTensor converts a TensorProto into a runtime Tensor. baseDir is used to
-// resolve external data files.
-func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
+func (tp *tensorProto) dimensions() ([]int, int, error) {
 	shape := make([]int, len(tp.Dims))
 	size := 1
 	for i, d := range tp.Dims {
 		if d < 0 || d > int64(math.MaxInt) || (d > 0 && size > math.MaxInt/int(d)) {
-			return nil, fmt.Errorf("onnx: tensor %q invalid dimensions", tp.Name)
+			return nil, 0, fmt.Errorf("onnx: tensor %q invalid dimensions", tp.Name)
 		}
 		shape[i] = int(d)
 		size *= int(d)
+	}
+	return shape, size, nil
+}
+
+// toTensor converts a TensorProto into a runtime Tensor. baseDir is used to
+// resolve external data files.
+func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
+	shape, size, err := tp.dimensions()
+	if err != nil {
+		return nil, err
 	}
 	raw := tp.RawData
 	if tp.DataLoc == 1 {

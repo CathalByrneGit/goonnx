@@ -119,12 +119,33 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		m.Opset = 13
 	}
 	g := mp.Graph
+	layouts := exclusiveWeights(g)
+	compact := make(map[string]compactWeight)
 	for _, init := range g.Initializers {
+		// Copy raw INT4 bytes directly. Do not retain the caller's model
+		// buffer or materialize an eight-times-larger temporary integer slice.
+		if layouts[init.Name] == packedNibbles && init.DataType == dtUint8 && init.DataLoc == 0 && len(init.RawData) > 0 {
+			shape, size, err := init.dimensions()
+			if err != nil {
+				return nil, err
+			}
+			if len(init.RawData) != size {
+				return nil, fmt.Errorf("onnx: invalid packed weight size for %q", init.Name)
+			}
+			compact[init.Name] = compactWeight{nibbles: append([]byte(nil), init.RawData...)}
+			m.consts[init.Name] = &Tensor{DType: Int64, Shape: shape}
+			continue
+		}
 		t, err := init.toTensor(dir)
 		if err != nil {
 			return nil, err
 		}
 		m.addInitializer(init, t)
+		if init.DataType == dtUint8 || init.DataType == dtInt8 {
+			if p, ok := compactInitializer(t, layouts[init.Name]); ok {
+				compact[init.Name] = p
+			}
+		}
 	}
 	for _, in := range g.Inputs {
 		if _, isInit := m.consts[in.Name]; isInit {
@@ -141,6 +162,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		return nil, err
 	}
 	m.nodes = nodes
+	attachWeights(nodes, compact)
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("onnx: unsupported operators: %s", strings.Join(uniq(missing), ", "))
 	}
@@ -150,6 +172,9 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 	if !opt.DisableOptimizations {
 		m.fuse()
 	}
+	// Folding and fusion can leave discarded nodes in the backing array.
+	clear(m.nodes[len(m.nodes):cap(m.nodes)])
+	detachTensorAttributes(m.nodes)
 	m.prepare()
 	m.computeLastUse()
 	return m, nil
@@ -513,4 +538,21 @@ func toInts(v []int64) []int {
 		out[i] = int(x)
 	}
 	return out
+}
+
+// A small tensor attribute such as ConstantOfShape's fill value must
+// not keep the entire input protobuf reachable after loading.
+func detachTensorAttributes(nodes []*node) {
+	for _, n := range nodes {
+		for _, attr := range n.attrs {
+			if t := attr.T; t != nil && t.RawData != nil {
+				t.RawData = append([]byte(nil), t.RawData...)
+			}
+		}
+		if branches, ok := n.aux.(*[2]branch); ok {
+			for _, b := range branches {
+				detachTensorAttributes(b.nodes)
+			}
+		}
+	}
 }

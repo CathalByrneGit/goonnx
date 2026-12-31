@@ -66,7 +66,7 @@ func integerLayout(op string) (conv, linear bool, wi int) {
 
 func (n *node) prepareBytes(consts map[string]*Tensor, left *int) {
 	conv, _, wi := integerLayout(n.opType)
-	if len(n.inputs) <= wi {
+	if n.bytes != nil || len(n.inputs) <= wi {
 		return
 	}
 	w := consts[n.inputs[wi]]

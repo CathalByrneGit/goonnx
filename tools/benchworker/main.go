@@ -40,6 +40,7 @@ func main() {
 	cpuProfile := flag.String("cpuprofile", "", "optional CPU profile for warm calls")
 	runs := flag.Int("runs", 20, "timed runs")
 	workers := flag.Int("workers", 1, "worker count")
+	heap := flag.Bool("heap", false, "measure live Go heap after loading and forced GC")
 	flag.Parse()
 	if *runs < 1 || *workers < 1 || flag.NArg() != 2 {
 		panic("expected model and I/O directory")
@@ -51,6 +52,13 @@ func main() {
 	m, err := onnx.LoadFile(flag.Arg(0))
 	check(err)
 	load := time.Since(start)
+	var live uint64
+	if *heap {
+		runtime.GC()
+		var stats runtime.MemStats
+		runtime.ReadMemStats(&stats)
+		live = stats.HeapAlloc
+	}
 	feeds := map[string]*onnx.Tensor{}
 	for i, in := range m.Inputs {
 		x, err := onnx.ReadNpy(filepath.Join(dir, fmt.Sprintf("in%d.npy", i)))
@@ -93,9 +101,13 @@ func main() {
 	profile := onnx.Profile{}
 	_, err = m.RunProfile(feeds, profile)
 	check(err)
-	check(json.NewEncoder(os.Stdout).Encode(map[string]any{
+	resultStats := map[string]any{
 		"load_ns": load.Nanoseconds(), "first_ns": first, "ns": times, "peak_kib": high, "before_kib": before,
 		"bytes_per_run": (b.TotalAlloc - a.TotalAlloc) / uint64(*runs), "allocs_per_run": (b.Mallocs - a.Mallocs) / uint64(*runs),
 		"profile_ns": profile, "version": runtime.Version(), "kernel": onnx.SIMD(),
-	}))
+	}
+	if *heap {
+		resultStats["loaded_heap_bytes"] = live
+	}
+	check(json.NewEncoder(os.Stdout).Encode(resultStats))
 }

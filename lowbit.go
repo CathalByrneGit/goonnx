@@ -4,7 +4,7 @@ import "fmt"
 
 func init() { reg("com.microsoft::MatMulNBits", matmulNBits) }
 
-func nibble(x []int64, i int) int64 { return x[i/2] >> uint(4*(i%2)) & 15 }
+func nibble[T byte | int64](x []T, i int) int64 { return int64(x[i/2]) >> uint(4*(i%2)) & 15 }
 
 // Microsoft MatMulNBits stores one packed block per output column and
 // K block. Zero points start on a fresh byte for every column.
@@ -13,12 +13,19 @@ func matmulNBits(n *node, in []*Tensor) ([]*Tensor, error) {
 	if n.attrInt("bits", 4) != 4 || k <= 0 || cols <= 0 || block < 16 || block&(block-1) != 0 || len(in) < 3 || in[0] == nil || in[1] == nil || in[2] == nil {
 		return nil, fmt.Errorf("expected 4-bit packed weights with power-of-two block size >=16")
 	}
-	x, w, sc := in[0], in[1], in[2]
+	if weights, ok := n.aux.([]byte); ok {
+		return runNBits(n, in, k, cols, block, weights)
+	}
+	return runNBits(n, in, k, cols, block, in[1].I)
+}
+
+func runNBits[T byte | int64](n *node, in []*Tensor, k, cols, block int, weights []T) ([]*Tensor, error) {
+	x, sc := in[0], in[2]
 	if x.DType != Float32 || len(x.Shape) < 1 || x.Shape[len(x.Shape)-1] != k {
 		return nil, fmt.Errorf("invalid activation shape or type")
 	}
 	blocks := 1 + (k-1)/block
-	if len(sc.F)/cols != blocks || len(sc.F)%cols != 0 || len(w.I)/(block/2) != len(sc.F) || len(w.I)%(block/2) != 0 {
+	if len(sc.F)/cols != blocks || len(sc.F)%cols != 0 || len(weights)/(block/2) != len(sc.F) || len(weights)%(block/2) != 0 {
 		return nil, fmt.Errorf("invalid scale or weight size")
 	}
 	var zp, bias *Tensor
@@ -62,7 +69,7 @@ func matmulNBits(n *node, in []*Tensor) ([]*Tensor, error) {
 							z = zp.F[at]
 						}
 					}
-					data := w.I[at*(block/2):][:block/2]
+					data := weights[at*(block/2):][:block/2]
 					row := a[b*block : min((b+1)*block, k)]
 					var dot float32
 					if lut != nil {
@@ -102,7 +109,7 @@ func buildLookup(lut, a []float32) {
 	}
 }
 
-func lookupDot(lut []float32, data []int64, k int, z float32) float32 {
+func lookupDot[T byte | int64](lut []float32, data []T, k int, z float32) float32 {
 	var dot float32
 	for i := 0; i < k; i += 4 {
 		t := lut[i*4:][:16]

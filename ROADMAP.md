@@ -45,13 +45,13 @@ The [MobileNetV2 follow-up](benchmarks/MOBILE.md) adds AVX2 depthwise convolutio
 
 ## Phase 7 — Reduce memory traffic (months 2–3)
 
-The [external weight loader](benchmarks/external/README.md) now reads only each initializer range. MobileNetV2 peak process memory fell 33% on the shared-file fixture. Next measure retained packed integer weights on a complete quantized model.
+The [external weight loader](benchmarks/external/README.md) now reads only each initializer range. MobileNetV2 peak process memory fell 33% on the shared-file fixture. The [compact loader](benchmarks/compact/README.md) reduced incremental peak by 26.1% on a mixed-precision MiniLM export. The warm latency and p95 gates remain open.
 
 **Reduce convolution scratch traffic.** [CPU convolution study](https://arxiv.org/abs/2509.26217). The [partial-panel experiment](benchmarks/PANELS.md) is available through tuning. Test horizontal stride two separately. Compare with im2col for ResNet and OCR. Measure scratch bytes and check row boundaries, padding and fused output offsets.
 
 **Deliverable** — compact constant storage and a measured improvement on complete networks.
 
-- Prototype typed, immutable int8, uint8 and packed INT4 weight storage behind internal accessors. Avoid retaining both int64-expanded and byte-packed constants where all readers allow it. Account for metadata, shared tensors and the existing weight cache. Keep public tensor conversions compatible.
+- Extend compact INT8, UINT8 and INT4 storage to eligible branch-local constants after auditing captures. Avoid retaining both int64-expanded and byte-packed constants where all readers allow it. Account for metadata, shared tensors and the existing weight cache. Keep public tensor conversions compatible.
 - For Silero, retain the Phase 6 reusable weights inside If subgraphs and test branch-local lifetime planning against nested control flow and captured views. Reuse state safely across sequential frames and isolate concurrent streams.
 - For vision and OCR, compare direct and packed pointwise kernels, vectorized depthwise rows and removal of redundant layout changes on the observed shapes. For MiniLM, profile the memory and compute cost of projection weights, intermediate tensors and the exported GELU sequence.
 
