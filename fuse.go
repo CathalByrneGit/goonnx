@@ -161,6 +161,23 @@ func (m *Model) fuseConvAct() bool {
 		default:
 			continue
 		}
+		// Single-use MatMul output can apply the activation after its optional bias.
+		if isAct && len(an.inputs) > 0 && cons[an.inputs[0]] == 1 {
+			if pi, ok := prod[an.inputs[0]]; ok && m.nodes[pi].opType == "MatMul" {
+				mm := m.nodes[pi]
+				aux, _ := mm.aux.(*matmulAux)
+				if aux == nil {
+					aux = &matmulAux{}
+				}
+				if aux.act.kind == actNone {
+					aux.act = act
+					mm.aux = aux
+					mm.outputs = an.outputs
+					m.removeNode(ai)
+					return true
+				}
+			}
+		}
 		// locate the conv input
 		convIn, constIn := -1, -1
 		for k, in := range an.inputs {
@@ -268,6 +285,7 @@ func (m *Model) foldAffineIntoConv(conv *node, scale, shift []float32) {
 
 // matmulAux carries a bias fused into a MatMul: out[..., j] += bias[j].
 type matmulAux struct {
+	act  activation
 	bias []float32
 }
 
@@ -295,7 +313,7 @@ func (m *Model) fuseMatMulAdd() bool {
 				continue
 			}
 			b, ok := m.consts[an.inputs[1-k]]
-			if !ok || b.DType != Float32 || b.Len() != w.Shape[1] {
+			if !ok || b.DType != Float32 || len(b.Shape) == 0 || b.Len() != w.Shape[1] {
 				continue
 			}
 			lead := true

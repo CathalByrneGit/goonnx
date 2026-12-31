@@ -255,6 +255,8 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 		xb := x.F[b*inSz : (b+1)*inSz]
 		ob := out.F[b*outSz : (b+1)*outSz]
 		switch {
+		case n.win != nil && winEligible(p):
+			winConv(p, xb, n.win, ob, par, chanEpi)
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
 			convDepthwise(p, xb, w.F, ob, par, chanEpi)
 		default:

@@ -20,11 +20,8 @@ func init() {
 }
 
 func opMatMul(n *node, in []*Tensor) ([]*Tensor, error) {
-	var bias []float32
-	if a, ok := n.aux.(*matmulAux); ok {
-		bias = a.bias
-	}
-	out, err := matmulBias(in[0], in[1], bias, n.packed)
+	aux, _ := n.aux.(*matmulAux)
+	out, err := matmulBias(in[0], in[1], aux, n.packed)
 	if err != nil {
 		return nil, err
 	}
@@ -35,14 +32,17 @@ func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil, nil) }
 
 // matmulBias is matmul adding bias (over the last axis, nil for none) to each
 // output row as gemm finishes it.
-func matmulBias(a, b *Tensor, bias, packed []float32) (*Tensor, error) {
+func matmulBias(a, b *Tensor, aux *matmulAux, packed []float32) (*Tensor, error) {
 	var epi rowEpi
-	if bias != nil {
+	if aux != nil {
 		epi = func(_, j0 int, c []float32) {
-			bb := bias[j0 : j0+len(c)]
-			for j := range c {
-				c[j] = bb[j] + c[j]
+			if aux.bias != nil {
+				bb := aux.bias[j0 : j0+len(c)]
+				for j := range c {
+					c[j] = bb[j] + c[j]
+				}
 			}
+			aux.act.apply(c)
 		}
 	}
 	as, bs := append([]int(nil), a.Shape...), append([]int(nil), b.Shape...)

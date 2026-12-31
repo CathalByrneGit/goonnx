@@ -43,6 +43,7 @@ type node struct {
 	// cache for op-specific precomputation (e.g. packed weights); set at load.
 	aux    any
 	packed []float32
+	win    []float32
 }
 
 type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
@@ -60,7 +61,7 @@ type Model struct {
 
 	nodes    []*node
 	consts   map[string]*Tensor
-	lastUse  map[string]int
+	plan     executionPlan
 	outNames map[string]bool
 	fuseSeq  int
 	// constPtr holds the storage of every constant: a tensor sharing it
@@ -260,12 +261,7 @@ func (m *Model) computeLastUse() {
 			m.constPtr[p] = true
 		}
 	}
-	m.lastUse = map[string]int{}
-	for i, n := range m.nodes {
-		for _, in := range n.inputs {
-			m.lastUse[in] = i
-		}
-	}
+	m.plan = m.planSlots()
 }
 
 // consumers counts how many nodes read each value.
@@ -305,39 +301,34 @@ func (m *Model) Run(inputs map[string]*Tensor) (map[string]*Tensor, error) {
 
 // RunProfile is Run with optional per-operator timing.
 func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]*Tensor, error) {
-	vals := make(map[string]*Tensor, len(m.nodes)*2)
-	for _, in := range m.Inputs {
+	vals := append([]*Tensor(nil), m.plan.initial...)
+	for i, in := range m.Inputs {
 		t, ok := inputs[in.Name]
 		if !ok {
 			return nil, fmt.Errorf("onnx: missing input %q", in.Name)
 		}
-		vals[in.Name] = t
+		vals[m.plan.inputs[i]] = t
 	}
 	// Intermediate buffers go back to the pool when the last value using
 	// them is released. refs counts the live values sharing each storage;
 	// the caller's inputs and the model's constants are never recycled.
 	refs := map[unsafe.Pointer]int{}
 	foreign := map[unsafe.Pointer]bool{}
-	for _, t := range vals {
-		if p := dataPtr(t); p != nil {
+	for _, id := range m.plan.inputs {
+		if p := dataPtr(vals[id]); p != nil {
 			foreign[p] = true
 		}
 	}
-	get := func(name string) *Tensor {
-		if t, ok := vals[name]; ok {
-			return t
-		}
-		return m.consts[name]
-	}
 	ins := make([]*Tensor, 0, 8)
 	for i, n := range m.nodes {
+		slots := m.plan.nodes[i]
 		ins = ins[:0]
-		for _, name := range n.inputs {
+		for j, name := range n.inputs {
 			if name == "" {
 				ins = append(ins, nil)
 				continue
 			}
-			t := get(name)
+			t := vals[slots.read[j]]
 			if t == nil {
 				return nil, fmt.Errorf("onnx: node %s (%s): input %q not available", n.name, n.opType, name)
 			}
@@ -356,28 +347,23 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		}
 		for j, o := range n.outputs {
 			if o != "" && j < len(outs) {
-				if old, ok := vals[o]; ok {
+				id := slots.write[j]
+				if old := vals[id]; old != nil {
 					// a value written twice: drop the old one's claim
 					if p := dataPtr(old); p != nil {
 						refs[p]--
 					}
 				}
-				vals[o] = outs[j]
+				vals[id] = outs[j]
 				if p := dataPtr(outs[j]); p != nil {
 					refs[p]++
 				}
 			}
 		}
 		// release intermediates no longer needed
-		for _, name := range n.inputs {
-			if m.lastUse[name] != i || m.outNames[name] {
-				continue
-			}
-			t, ok := vals[name]
-			if !ok {
-				continue // a constant, or a name this node reads twice
-			}
-			delete(vals, name)
+		for _, id := range slots.release {
+			t := vals[id]
+			vals[id] = nil
 			p := dataPtr(t)
 			if p == nil || foreign[p] || m.constPtr[p] {
 				continue
@@ -389,8 +375,8 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		}
 	}
 	res := make(map[string]*Tensor, len(m.Outputs))
-	for _, o := range m.Outputs {
-		t := get(o.Name)
+	for j, o := range m.Outputs {
+		t := vals[m.plan.outputs[j]]
 		if t == nil {
 			return nil, fmt.Errorf("onnx: output %q not produced", o.Name)
 		}
