@@ -1,6 +1,6 @@
 # Models in the browser demo
 
-The demo uses three models made by others. goonnx itself is under the MIT licence in [LICENSE](../../LICENSE).
+The demo uses four models made by others. goonnx itself is under the MIT licence in [LICENSE](../../LICENSE).
 
 ## Digit model: `mnist.onnx`
 
@@ -39,6 +39,13 @@ SOFTWARE.
 - **Source:** [`HuggingFaceTB/SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct), revision `12fd25f77366fa6b3b4b768ec3050bf629380bac`: `onnx/model_q4f16.onnx` and `tokenizer.json`.
 - **SHA-256:** model `9358cd4ce037c304621f8c194a525607ae7c5ea73239fcae4c21bd02f2e34ff7`, tokenizer `9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c`
 - **Licence:** Apache License 2.0 (copyright Hugging Face). The demo does not host these files: the page downloads them from Hugging Face when the visitor asks. The Apache License text is under the text model, below.
+
+## Speech model: Cohere Transcribe 2 Nano, Earshot's 4-bit ONNX conversion
+
+- **What it is:** Cohere's speech-recognition model (450 million parameters, 14 languages), exported to ONNX with 4-bit weights by the author of [Earshot](https://huggingface.co/spaces/rjwittams/earshot). The weights are Cohere's; the conversion is not a fine-tune.
+- **Source:** [`rjwittams/cohere-transcribe-2-nano-onnx-q4`](https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4), revision `9cc0018099d977756fb517f2f03c118a7661b661`: `encoder.onnx`, `encoder.onnx.data`, `decoder.onnx` and `decoder.onnx.data`. The tokenizer is `tokenizer.json` from [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), revision `d99838e261282b5198596c33d7a106ca66230ff0`.
+- **SHA-256:** encoder `54c4b2730e5ab9d4aa07fe8fe5f2c12d6119be672cfe2fab8a3dab5e4caff162`, encoder data `e16816f27c11cfb0eb1f18ea5b74cf679a46cbea73710607368637e0b7ef63ff`, decoder `f08f34ae80458cd74e5a5eae16947b8eeb0f3a569c5df50ce80955e72d35748e`, decoder data `2de24f541f534126dbda64d8d4eb2aa6dac2bcd8f210143736a7383e36d5405e`, tokenizer `e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5`
+- **Licence:** Apache License 2.0 (copyright Cohere). The demo does not host these files: the page downloads them from Hugging Face when the visitor asks. The Apache License text is under the text model, below.
 
 ## Text model: `ch_PP-OCRv3_rec_infer.onnx`
 

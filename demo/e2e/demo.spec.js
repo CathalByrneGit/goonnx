@@ -304,7 +304,7 @@ async function send(page, text) {
 test("the privacy line says what is downloaded and what is never uploaded", async ({ page }) => {
   await open(page);
   await expect(page.locator(".privacy")).toHaveText(
-    "Everything runs in this tab on one thread. The chat model is downloaded from Hugging Face; your drawings, images, models and messages are never uploaded.",
+    "Everything runs in this tab on one thread. The chat and speech models are downloaded from Hugging Face; your drawings, images, recordings, models and messages are never uploaded.",
   );
 });
 
@@ -362,4 +362,137 @@ test("digits are answered while the chat model is replying", async ({ page }) =>
   await expect(answer(page)).toHaveText("1");
   await expect(page.locator("#chat-stop")).toBeVisible();
   await page.click("#chat-stop");
+});
+
+// ---------------------------------------------------------------- speech
+// The page downloads Cohere Transcribe 2 Nano from Hugging Face. As with
+// chat, these tests redirect those downloads to the test server's copy.
+
+const speechWav = path.join(__dirname, "../session/testdata/speech.wav");
+
+async function serveSpeech(page) {
+  for (const glob of ["https://huggingface.co/rjwittams/**", "https://huggingface.co/CohereLabs/**"]) {
+    await page.route(glob, (r) => {
+      const name = r.request().url().split("/").pop();
+      return r.fulfill({ status: 302, headers: { Location: `http://127.0.0.1:8123/transcribe/${name}`, "Access-Control-Allow-Origin": "*" } });
+    });
+  }
+}
+
+async function loadSpeech(page) {
+  await page.locator("#load-speech").scrollIntoViewIfNeeded();
+  await page.click("#load-speech");
+  await expect(page.locator("#speech-body")).toBeVisible({ timeout: 180000 });
+}
+
+// wavBytes writes 16-bit PCM WAV from per-channel Float32 samples.
+function wavBytes(channels, rate) {
+  const n = channels[0].length, ch = channels.length;
+  const b = Buffer.alloc(44 + n * ch * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * ch * 2, 4); b.write("WAVE", 8);
+  b.write("fmt ", 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(ch, 22);
+  b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * ch * 2, 28); b.writeUInt16LE(ch * 2, 32); b.writeUInt16LE(16, 34);
+  b.write("data", 36); b.writeUInt32LE(n * ch * 2, 40);
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < ch; c++) b.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(channels[c][i] * 32767))), 44 + (i * ch + c) * 2);
+  }
+  return b;
+}
+
+// speechSamples reads speech.wav's 16 kHz samples.
+function speechSamples() {
+  const b = fs.readFileSync(speechWav);
+  const data = b.indexOf("data") + 8;
+  const out = new Float32Array((b.length - data) / 2);
+  for (let i = 0; i < out.length; i++) out[i] = b.readInt16LE(data + 2 * i) / 32768;
+  return out;
+}
+
+test("speech loads only when asked, and transcribes a file", async ({ page }) => {
+  test.setTimeout(300000);
+  let asked = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("huggingface.co/rjwittams") || r.url().includes("huggingface.co/CohereLabs")) asked++;
+  });
+  await serveSpeech(page);
+  await open(page);
+  await page.waitForLoadState("networkidle");
+  expect(asked).toBe(0);
+  await loadSpeech(page);
+  await expect(page.locator("#speech-go")).toBeDisabled();
+  await page.setInputFiles("#speech-file", speechWav);
+  await expect(page.locator("#speech-clip-label")).toHaveText("speech.wav, 5.9 s");
+  await page.selectOption("#speech-language", "en");
+  await page.click("#speech-go");
+  await expect(page.locator("#speech-text")).toContainText("Quilter", { timeout: 120000 });
+  await expect(page.locator("#speech-stats")).toContainText("5.9 s of audio in", { timeout: 120000 });
+  await expect(page.locator("#speech-text")).toHaveText("Mr. Quilter is the apostle of the middle classes, and we are glad to welcome his gospel.");
+  await expect(page.locator("#speech-go")).toBeEnabled();
+});
+
+test("a long stereo file at 44.1 kHz is cut to 30 seconds and transcribed", async ({ page }, info) => {
+  test.setTimeout(300000);
+  const rate = 44100, speech = speechSamples();
+  const left = new Float32Array(35 * rate);
+  for (let i = 0; i < left.length; i++) {
+    const at = (i * 16000) / rate, j = Math.floor(at);
+    if (j + 1 < speech.length) left[i] = speech[j] + (speech[j + 1] - speech[j]) * (at - j);
+  }
+  const file = info.outputPath("long-stereo.wav");
+  fs.writeFileSync(file, wavBytes([left, left], rate));
+  await serveSpeech(page);
+  await open(page);
+  await loadSpeech(page);
+  await page.setInputFiles("#speech-file", file);
+  await expect(page.locator("#speech-message")).toHaveText("Only the first 30 seconds are transcribed.");
+  await expect(page.locator("#speech-clip-label")).toHaveText("long-stereo.wav, 30.0 s");
+  await page.click("#speech-go");
+  await expect(page.locator("#speech-text")).toContainText("apostle", { timeout: 180000 });
+  await expect(page.locator("#speech-stats")).toContainText("30.0 s of audio in", { timeout: 180000 });
+});
+
+test("Stop ends a transcript, and the next one finishes", async ({ page }) => {
+  test.setTimeout(300000);
+  await serveSpeech(page);
+  await open(page);
+  await loadSpeech(page);
+  await page.setInputFiles("#speech-file", speechWav);
+  await page.click("#speech-go");
+  await expect(page.locator("#speech-text")).not.toHaveText("", { timeout: 120000 });
+  await page.click("#speech-stop");
+  await expect(page.locator("#speech-stats")).toContainText("Stopped.", { timeout: 10000 });
+  await expect(page.locator("#speech-stop")).toBeHidden();
+  await page.click("#speech-go");
+  await expect(page.locator("#speech-stats")).toContainText("5.9 s of audio in", { timeout: 120000 });
+  await expect(page.locator("#speech-stats")).not.toContainText("Stopped");
+  await expect(page.locator("#speech-text")).toContainText("gospel");
+});
+
+test("without a microphone, Record says so and files still work", async ({ page }) => {
+  test.setTimeout(300000);
+  await serveSpeech(page);
+  await open(page);
+  await loadSpeech(page);
+  await page.click("#speech-record");
+  await expect(page.locator("#speech-message")).toHaveText("The microphone isn't available. Allow it in the browser, or choose an audio file instead.");
+  await expect(page.locator("#speech-record")).toHaveText("Record");
+  await page.setInputFiles("#speech-file", speechWav);
+  await expect(page.locator("#speech-message")).toHaveText("");
+  await expect(page.locator("#speech-go")).toBeEnabled();
+});
+
+test("recording from the microphone is transcribed @mic", async ({ page }) => {
+  test.setTimeout(300000);
+  await serveSpeech(page);
+  await open(page);
+  await loadSpeech(page);
+  await page.click("#speech-record");
+  await expect(page.locator("#speech-record")).toHaveText("Stop recording");
+  await expect(page.locator("#speech-level")).toBeVisible();
+  await page.waitForTimeout(4000);
+  await page.click("#speech-record");
+  await expect(page.locator("#speech-clip-label")).toHaveText(/^Recording, [3-6]\.\d s$/);
+  await page.click("#speech-go");
+  await expect(page.locator("#speech-stats")).toContainText("s of audio in", { timeout: 120000 });
+  await expect(page.locator("#speech-text")).not.toHaveText("");
 });

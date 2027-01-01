@@ -970,6 +970,253 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 
+// ---------------------------------------------------------------- speech
+// Cohere Transcribe 2 Nano (Earshot's 4-bit conversion) runs in its own
+// worker, like chat. Audio is turned into 16 kHz mono in the tab; nothing
+// is uploaded. The microphone is asked for only when the visitor presses
+// Record.
+
+const SPEECH_REV = "https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4/resolve/9cc0018099d977756fb517f2f03c118a7661b661/";
+const SPEECH = {
+  encoder: SPEECH_REV + "encoder.onnx",
+  encoderData: SPEECH_REV + "encoder.onnx.data",
+  decoder: SPEECH_REV + "decoder.onnx",
+  decoderData: SPEECH_REV + "decoder.onnx.data",
+  tokenizer: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/d99838e261282b5198596c33d7a106ca66230ff0/tokenizer.json",
+};
+const SPEECH_LOAD_LABEL = "Load the model, 293 MB";
+const SPEECH_RATE = 16000;
+const SPEECH_MAX_SECONDS = 30;
+const SPEECH_PROMPT = "Record up to 30 seconds, or choose a file.";
+
+let speechReady = false;
+let speechBusy = false;
+let speechStarted = null;
+let speechClip = null; // Float32Array at 16 kHz
+let speechOut = null; // the paragraph the transcript streams into
+let recording = null; // { stream, ctx, node, chunks, length, timer, began }
+
+const speech = goWorker({
+  onReady: () => speechStarted && speechStarted.resolve(),
+  onFail: () => speechStarted && speechStarted.reject(new Error("goonnx could not start for the speech model. Check your connection, then try again.")),
+  onCrash: () => {
+    speechReady = false;
+    setSpeechBusy(false);
+    $("speech-body").hidden = true;
+    resetSpeechLoad();
+    showAnswer($("speech-message"), "The speech model ran out of memory in this tab and was unloaded. Load it again to carry on.", true);
+  },
+  onProgress: (m) => {
+    if (m.what !== "speech model") return;
+    $("speech-bar").max = m.total || 1;
+    $("speech-bar").value = m.loaded;
+    $("speech-progress-label").textContent =
+      m.loaded >= m.total && m.total
+        ? "Getting the model ready…"
+        : `${(m.loaded / 1e6).toFixed(0)} of ${((m.total || m.loaded) / 1e6).toFixed(0)} MB`;
+  },
+  onPiece: (m) => {
+    if (!speechOut) return;
+    speechOut.classList.remove("thinking");
+    speechOut.textContent += m.piece;
+  },
+});
+
+function startSpeechWorker() {
+  if (speech.ready) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    speechStarted = { resolve, reject };
+    speech.start();
+  });
+}
+
+function resetSpeechLoad() {
+  const btn = $("load-speech");
+  btn.hidden = false;
+  btn.disabled = false;
+  btn.textContent = SPEECH_LOAD_LABEL;
+  $("speech-progress").hidden = true;
+}
+
+async function loadSpeech() {
+  const btn = $("load-speech");
+  btn.disabled = true;
+  btn.textContent = "Loading the speech model…";
+  showAnswer($("speech-message"), "");
+  $("speech-bar").value = 0;
+  $("speech-progress-label").textContent = "Starting…";
+  $("speech-progress").hidden = false;
+  try {
+    await startSpeechWorker();
+    await speech.call("loadTranscribe", { urls: SPEECH });
+    speechReady = true;
+    btn.hidden = true;
+    $("speech-progress").hidden = true;
+    $("speech-body").hidden = false;
+    $("speech-record").focus();
+  } catch (e) {
+    resetSpeechLoad();
+    showAnswer($("speech-message"), e.message, true);
+  }
+}
+
+function seconds(n) {
+  return `${n.toFixed(1)} s`;
+}
+
+function setSpeechBusy(busy) {
+  speechBusy = busy;
+  $("speech-go").disabled = busy || !speechClip || !!recording;
+  $("speech-stop").hidden = !busy;
+  $("speech-record").disabled = busy;
+  $("speech-file").disabled = busy;
+}
+
+// useClip keeps 16 kHz mono samples for Transcribe. note is shown beside
+// the clip's length, such as the 30-second cut.
+function useClip(pcm, label, note) {
+  speechClip = pcm;
+  $("speech-clip-label").textContent = `${label}, ${seconds(pcm.length / SPEECH_RATE)}`;
+  showAnswer($("speech-message"), note || "");
+  $("speech-text").textContent = "";
+  $("speech-stats").textContent = "";
+  setSpeechBusy(false);
+}
+
+// toSpeechRate mixes an AudioBuffer down to mono and resamples it to 16 kHz,
+// keeping the first 30 seconds.
+async function toSpeechRate(buf) {
+  const secs = Math.min(buf.duration, SPEECH_MAX_SECONDS);
+  const length = Math.max(1, Math.round(secs * SPEECH_RATE));
+  const off = new OfflineAudioContext(1, length, SPEECH_RATE);
+  const src = off.createBufferSource();
+  src.buffer = buf;
+  src.connect(off.destination);
+  src.start();
+  const out = await off.startRendering();
+  return out.getChannelData(0).slice();
+}
+
+async function chooseAudio(file) {
+  if (!file || speechBusy) return;
+  stopRecording(false);
+  try {
+    const ctx = new AudioContext();
+    let buf;
+    try {
+      buf = await ctx.decodeAudioData(await file.arrayBuffer());
+    } finally {
+      ctx.close();
+    }
+    const cut = buf.duration > SPEECH_MAX_SECONDS + 0.05;
+    useClip(await toSpeechRate(buf), file.name, cut ? "Only the first 30 seconds are transcribed." : "");
+  } catch (e) {
+    showAnswer($("speech-message"), "This browser could not read that audio file. Try a WAV, MP3 or other common format.", true);
+  }
+}
+
+async function startRecording() {
+  if (speechBusy) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false } });
+  } catch (e) {
+    showAnswer($("speech-message"), "The microphone isn't available. Allow it in the browser, or choose an audio file instead.", true);
+    return;
+  }
+  const ctx = new AudioContext();
+  const source = ctx.createMediaStreamSource(stream);
+  // ScriptProcessor is old but needs no extra module file, and a 30-second
+  // clip is small.
+  const node = ctx.createScriptProcessor(4096, 1, 1);
+  const mute = ctx.createGain();
+  mute.gain.value = 0;
+  const rec = { stream, ctx, node, chunks: [], length: 0, began: performance.now() };
+  node.onaudioprocess = (e) => {
+    if (recording !== rec) return;
+    const data = e.inputBuffer.getChannelData(0);
+    rec.chunks.push(data.slice());
+    rec.length += data.length;
+    let sum = 0;
+    for (const v of data) sum += v * v;
+    $("speech-level").value = Math.min(1, Math.sqrt(sum / data.length) * 4);
+    if (rec.length >= SPEECH_MAX_SECONDS * ctx.sampleRate) stopRecording(true);
+  };
+  source.connect(node);
+  node.connect(mute);
+  mute.connect(ctx.destination);
+  recording = rec;
+  rec.timer = setInterval(() => {
+    const t = (performance.now() - rec.began) / 1000;
+    $("speech-clip-label").textContent = `Recording… ${seconds(Math.min(t, SPEECH_MAX_SECONDS))} of 30 s`;
+  }, 200);
+  speechClip = null;
+  $("speech-text").textContent = "";
+  $("speech-stats").textContent = "";
+  showAnswer($("speech-message"), "");
+  $("speech-level").hidden = false;
+  $("speech-clip-label").textContent = "Recording…";
+  $("speech-record").textContent = "Stop recording";
+  setSpeechBusy(false);
+}
+
+// stopRecording ends a recording; with keep, the audio becomes the clip.
+async function stopRecording(keep) {
+  const rec = recording;
+  if (!rec) return;
+  recording = null;
+  clearInterval(rec.timer);
+  rec.node.onaudioprocess = null;
+  rec.stream.getTracks().forEach((t) => t.stop());
+  $("speech-level").hidden = true;
+  $("speech-record").textContent = "Record";
+  const rate = rec.ctx.sampleRate;
+  rec.ctx.close();
+  if (!keep || rec.length === 0) {
+    $("speech-clip-label").textContent = SPEECH_PROMPT;
+    setSpeechBusy(false);
+    return;
+  }
+  const buf = new AudioBuffer({ length: rec.length, numberOfChannels: 1, sampleRate: rate });
+  let at = 0;
+  for (const c of rec.chunks) {
+    buf.copyToChannel(c, 0, at);
+    at += c.length;
+  }
+  useClip(await toSpeechRate(buf), "Recording");
+}
+
+async function transcribe() {
+  if (!speechReady || speechBusy || !speechClip) return;
+  showAnswer($("speech-message"), "");
+  speechOut = $("speech-text");
+  speechOut.textContent = "";
+  speechOut.classList.add("thinking");
+  $("speech-stats").textContent = "";
+  setSpeechBusy(true);
+  const mode = document.querySelector('input[name="speech-mode"]:checked').value;
+  try {
+    const st = await speech.call("transcribe", { pcm: speechClip.slice(), language: $("speech-language").value, mode });
+    const why = st.reason === "stopped" ? "Stopped. " : st.reason === "limit" ? "Stopped at the length limit. " : "";
+    $("speech-stats").textContent = `${why}${seconds(st.audioSeconds)} of audio in ${seconds(st.millis / 1000)} in this browser, on one thread`;
+  } catch (e) {
+    showAnswer($("speech-message"), e.message, true);
+  } finally {
+    if (speechOut) speechOut.classList.remove("thinking");
+    speechOut = null;
+    setSpeechBusy(false);
+  }
+}
+
+$("load-speech").addEventListener("click", loadSpeech);
+$("speech-record").addEventListener("click", () => (recording ? stopRecording(true) : startRecording()));
+$("speech-file").addEventListener("change", (e) => {
+  chooseAudio(e.target.files[0]);
+  e.target.value = "";
+});
+$("speech-go").addEventListener("click", transcribe);
+$("speech-stop").addEventListener("click", () => speech.post({ type: "cancel" }));
+
 // ---------------------------------------------------------------- start
 
 $("retry").addEventListener("click", startMain);

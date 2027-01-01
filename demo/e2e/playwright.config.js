@@ -1,5 +1,6 @@
 // Browser tests for the demo, served from /goonnx/ as on GitHub Pages.
 // Build the site first: make demo.
+const path = require("path");
 const { defineConfig, devices } = require("@playwright/test");
 
 const port = 8123;
@@ -19,9 +20,27 @@ module.exports = defineConfig({
     acceptDownloads: true,
   },
   webServer: {
-    command: `node serve.js ${port} ../../bin/site ../models/fetched/smol`,
+    command: `node serve.js ${port} ../../bin/site ../models/fetched/smol ../models/fetched/transcribe`,
     url: `http://127.0.0.1:${port}/goonnx/`,
     reuseExistingServer: !process.env.CI,
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    { name: "chromium", grepInvert: /@mic/, use: { ...devices["Desktop Chrome"] } },
+    // Recording tests use Chromium's fake microphone, which plays speech.wav.
+    {
+      name: "chromium-mic",
+      grep: /@mic/,
+      use: {
+        ...devices["Desktop Chrome"],
+        permissions: ["microphone"],
+        launchOptions: {
+          args: [
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            `--use-file-for-fake-audio-capture=${path.join(__dirname, "../session/testdata/speech.wav")}`,
+          ],
+        },
+      },
+    },
+  ],
 });
