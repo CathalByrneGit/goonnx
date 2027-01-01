@@ -8,7 +8,7 @@ This is a proposal for a small team, with elapsed time counted from approval. Ti
 
 ## Current position
 
-**Phase 8 is the active development focus.** The [first held-out tuning screen](benchmarks/phase8/README.md) found a consistent median gain only for ResNet. Compare its choices with fixed policies next. Keep Phase 7 open for dedicated x86 and physical ARM64 checks at one and four workers over two days. Defer fixed-stride cache work unless profiling identifies a deployment bottleneck.
+**Phase 8 is the active development focus.** The [first held-out tuning screen](benchmarks/phase8/README.md) found a consistent median gain only for ResNet. The [fixed-policy and concurrency study](benchmarks/phase8/policies/README.md) reproduced every ResNet choice with a shape rule. Next check transfer to other families and measure bounded concurrency under sustained traffic. Keep Phase 7 open for dedicated x86 and physical ARM64 checks at one and four workers over two days. Defer fixed-stride cache work unless profiling identifies a deployment bottleneck.
 
 The [SmolLM2 chat replay](benchmarks/phase7/smolchat/README.md) measured 2.17× faster single-token decoding from the packed INT4 change. This one-prompt CPU check supplements the six-network screen. The [growing-cache check](benchmarks/phase7/smolchat/README.md#growing-cache-allocations) reduced allocation traffic with spare capacity up to 511 past tokens. Longer latency runs and browser timings remain open.
 

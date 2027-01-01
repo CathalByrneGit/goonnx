@@ -1,0 +1,6 @@
+mode,seed52_median_pct,seed53_median_pct,median_pct,p95_pct
+default,0.0,0.0,0.0,0.0
+panels,-16.31,-7.92,-12.22,-23.11
+winograd,-3.36,8.22,2.27,-11.48
+hybrid,-7.81,-7.01,-7.41,-14.88
+tuned,-19.07,-16.88,-17.98,-20.89

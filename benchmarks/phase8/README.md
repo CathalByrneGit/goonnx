@@ -1,6 +1,6 @@
 # Phase 8 — first held-out tuning screen
 
-ResNet was the only model with a faster median on both validation inputs and a nonempty plan. Keep tuning opt-in. The next comparison should test its seven panel and six Winograd choices separately against fixed policies, then repeat across shapes and machines. No new search modes are warranted yet.
+ResNet was the only model with a faster median on both validation inputs and a nonempty plan. Keep tuning opt-in. The [fixed-policy comparison](policies/README.md) reproduced all 13 choices with a simple rule and tested 1, 4 and 16 concurrent callers. No new search modes are warranted yet.
 
 | Model | Tested / chosen | Median change | p95 change | Calibration |
 | --- | ---: | ---: | ---: | ---: |
