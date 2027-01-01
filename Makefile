@@ -19,6 +19,8 @@ test-wasm:
 	GOOS=js GOARCH=wasm go test -c -o bin/generic.test.wasm .
 	$(WASM_RUN) bin/simd.test.wasm -test.v
 	$(WASM_RUN) bin/generic.test.wasm -test.v
+	$(WASM_ENV) go test -c -o bin/session.test.wasm ./demo/session
+	cd demo/session && $(WASM_RUN) ../../bin/session.test.wasm -test.v
 
 # Static binaries for every platform (no cgo anywhere).
 dist: $(PLATFORMS)
