@@ -50,3 +50,14 @@ class Phase7Checks(unittest.TestCase):
         self.rows[0]["go"]["ns"] = [float("nan")]*12
         with self.assertRaises(ValueError):
             summarize(self.rows, self.hashes)
+
+    def test_lengths_are_separate(self):
+        mini = [r for r in self.rows if r["model"] == "minilm"]
+        mini[0]["minilm_length"] = 256
+        with self.assertRaises(ValueError):
+            summarize(mini, self.hashes, minilm_only=True)
+        for row in mini:
+            row["minilm_length"] = 256
+        with self.assertRaises(ValueError):
+            summarize(self.rows, self.hashes)
+        self.assertEqual(len(summarize(mini, self.hashes, minilm_only=True)), 1)

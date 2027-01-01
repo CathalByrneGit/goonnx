@@ -14,9 +14,15 @@ FAMILIES = {"vision": ("mobile", "resnet"), "ocr": ("rec", "det"),
 def summarize(rows, hashes, *, minilm_only=False):
     families = {"embeddings": ("minilm",)} if minilm_only else FAMILIES
     config = set()
+    lengths = set()
     grouped = {m: [] for family in families.values() for m in family}
     for r in rows:
         model = r["model"]
+        if model == "minilm":
+            length = r.get("minilm_length", 64)  # Legacy logs used 64 exclusively.
+            lengths.add(length)
+            if not 2 <= length <= 512 or len(lengths) != 1 or (not minilm_only and length != 64):
+                raise ValueError("nonstandard MiniLM lengths require a separate --minilm-only log")
         if model not in grouped or r["sha256"] != hashes[model] or r.get("reference") != "baseline":
             raise ValueError(f"{model}: baseline or checkpoint mismatch")
         if r["go"].get("check") != "pass" or r["baseline"].get("check") != "reference":

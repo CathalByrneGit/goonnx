@@ -5,10 +5,24 @@ import unittest
 
 import numpy as np
 
-from compare import compare_outputs
+from compare import compare_outputs, inputs
 
 
 class OutputChecks(unittest.TestCase):
+    def test_minilm_lengths(self):
+        for length in (2, 16, 64, 128, 256, 512):
+            ids, mask, segments = inputs(None, "minilm", minilm_length=length)
+            for x in (ids, mask, segments):
+                self.assertEqual(x.shape, (1, length))
+                self.assertEqual(x.dtype, np.int64)
+            self.assertEqual((ids[0, 0], ids[0, -1]), (101, 102))
+            self.assertTrue((mask == 1).all() and (segments == 0).all())
+        for length in (1, 513):
+            with self.assertRaises(ValueError):
+                inputs(None, "minilm", minilm_length=length)
+        np.testing.assert_array_equal(inputs(None, "minilm")[0],
+                                      inputs(None, "minilm", minilm_length=64)[0])
+
     def test_require_every_output(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

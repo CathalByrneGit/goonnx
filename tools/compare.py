@@ -69,14 +69,16 @@ def worker(engine, model, directory, runs, workers):
                           before_kib=before, peak_kib=high, ns=times)))
 
 
-def inputs(root, name, seed=42):
+def inputs(root, name, seed=42, minilm_length=64):
     rng = np.random.default_rng(seed)
     if name in ("mobile", "resnet", "rec", "det"):
         h, w = {"mobile": (224, 224), "resnet": (224, 224),
                 "rec": (48, 320), "det": (320, 320)}[name]
         return [rng.uniform(-1, 1, (1, 3, h, w)).astype("float32")]
     if name == "minilm":
-        ids = rng.integers(1000, 20000, (1, 64), dtype="int64")
+        if not 2 <= minilm_length <= 512:
+            raise ValueError("MiniLM length must include both boundary tokens and fit 512 positions")
+        ids = rng.integers(1000, 20000, (1, minilm_length), dtype="int64")
         ids[0, [0, -1]] = [101, 102]
         return [ids, np.ones_like(ids), np.zeros_like(ids)]
     if name == "silero":
@@ -135,10 +137,14 @@ def main():
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--runs", type=int)
     parser.add_argument("--seed", type=int, default=42, help="seed for synthetic network inputs")
+    parser.add_argument("--minilm-length", type=int, default=64,
+                        help="MiniLM sequence length, including CLS and SEP (default 64)")
     parser.add_argument("--baseline", type=Path, help="compare a second Go worker in the same round")
     parser.add_argument("--go-only", action="store_true",
                         help="alternate two Go workers and check outputs against --baseline")
     args = parser.parse_args()
+    if not 2 <= args.minilm_length <= 512:
+        parser.error("--minilm-length must be between 2 and 512")
     if args.go_only and not args.baseline:
         parser.error("--go-only requires --baseline")
     cpus = sorted(os.sched_getaffinity(0))[:args.workers]
@@ -154,7 +160,7 @@ def main():
         for name in args.models:
             model = args.root / f"{name}.onnx"
             digest = hashlib.sha256(model.read_bytes()).hexdigest()
-            feeds = inputs(args.root, name, args.seed)
+            feeds = inputs(args.root, name, args.seed, args.minilm_length)
             runs = args.runs or (100 if name.startswith(("MatMul", "QLinear", "ConvI")) else 15)
             for r in range(args.rounds):
                 with tempfile.TemporaryDirectory() as temp:
@@ -164,6 +170,8 @@ def main():
                     offset = r % len(engines)
                     order = engines[offset:] + engines[:offset]
                     row = dict(model=name, sha256=digest, cpus=cpus, round=r, order=order, seed=args.seed)
+                    if name == "minilm":
+                        row["minilm_length"] = args.minilm_length
                     if args.go_only:
                         row["reference"] = "baseline"
                     for engine in order:
