@@ -33,6 +33,57 @@ def inspect_fixture():
 
 
 CASES = []
+RNG = np.random.default_rng(7)
+
+
+def save(name, m, feeds):
+    """Save the model, its inputs in graph order, and ORT's outputs."""
+    import onnxruntime as ort
+
+    path = os.path.join(OUT, name + ".onnx")
+    onnx.save(m, path)
+    sess = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    names = [o.name for o in m.graph.output]
+    outs = sess.run(names, feeds)
+    for i, vi in enumerate(m.graph.input):
+        np.save(os.path.join(OUT, f"{name}_in{i}.npy"), feeds[vi.name])
+    for j, o in enumerate(outs):
+        np.save(os.path.join(OUT, f"{name}_out{j}.npy"), o)
+
+
+def vi(name, arr):
+    return helper.make_tensor_value_info(name, helper.np_dtype_to_tensor_dtype(arr.dtype), arr.shape)
+
+
+def out(name):
+    return helper.make_tensor_value_info(name, TensorProto.FLOAT, None)
+
+
+def f32(*shape):
+    return RNG.standard_normal(shape).astype(np.float32)
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+@case
+def rms():
+    for name, shape, axis in [("rms_basic", (2, 3, 8), -1), ("rms_axis", (2, 4, 3), 1)]:
+        x = f32(*shape)
+        g = f32(*shape[axis:]) if axis > 0 else f32(shape[-1])
+        n = helper.make_node("SimplifiedLayerNormalization", ["x", "g"], ["y"], epsilon=1e-5, axis=axis, stash_type=1)
+        save(name, model([n], [vi("x", x), vi("g", g)], [out("y")]), {"x": x, "g": g})
+
+
+@case
+def skip_rms():
+    x, skip, g, b = f32(1, 5, 16), f32(1, 5, 16), f32(16), f32(16)
+    n = helper.make_node("SkipSimplifiedLayerNormalization", ["x", "skip", "g"], ["y", "", "", "sum"], domain="com.microsoft", epsilon=1e-5)
+    save("skip_rms", model([n], [vi("x", x), vi("skip", skip), vi("g", g)], [out("y"), out("sum")]), {"x": x, "skip": skip, "g": g})
+    n = helper.make_node("SkipSimplifiedLayerNormalization", ["x", "skip", "g", "b"], ["y", "", "", "sum"], domain="com.microsoft", epsilon=1e-5)
+    save("skip_rms_bias", model([n], [vi("x", x), vi("skip", skip), vi("g", g), vi("b", b)], [out("y"), out("sum")]), {"x": x, "skip": skip, "g": g, "b": b})
 
 
 def main():
