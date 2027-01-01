@@ -32,6 +32,10 @@ type chatModel struct {
 	layers, kvHeads, headDim int
 	vocab                    int
 	start, end, eot          int
+	// prefix is the template up to the user's words, run once at load;
+	// prefixPast is the key/value cache it leaves.
+	prefix     []int
+	prefixPast map[string]*onnx.Tensor
 }
 
 // ChatStats describes one reply.
@@ -81,8 +85,60 @@ func (s *Session) LoadChat(model, tokenizer []byte) (err error) {
 	if c.layers == 0 || c.kvHeads <= 0 || c.headDim <= 0 || c.vocab <= 0 {
 		return errors.New("This is not the expected chat model.")
 	}
+	c.prefix = c.prefixIDs()
+	past := c.emptyPast()
+	if _, past, err = c.step(c.prefix, 0, past); err != nil {
+		return err
+	}
+	c.prefixPast = past
 	s.chat = c
 	return nil
+}
+
+// emptyPast is a key/value cache holding no tokens.
+func (c *chatModel) emptyPast() map[string]*onnx.Tensor {
+	past := map[string]*onnx.Tensor{}
+	for l := 0; l < c.layers; l++ {
+		for _, kv := range []string{"key", "value"} {
+			past[fmt.Sprintf("past_key_values.%d.%s", l, kv)] = onnx.NewFloat(1, c.kvHeads, 0, c.headDim)
+		}
+	}
+	return past
+}
+
+// step runs the model on feed, which follows done tokens already in past,
+// and returns the next token and the grown cache.
+func (c *chatModel) step(feed []int, done int, past map[string]*onnx.Tensor) (int, map[string]*onnx.Tensor, error) {
+	n := len(feed)
+	in := map[string]*onnx.Tensor{
+		"input_ids":      onnx.NewInt(1, n),
+		"attention_mask": onnx.NewInt(1, done+n),
+		"position_ids":   onnx.NewInt(1, n),
+	}
+	for i, id := range feed {
+		in["input_ids"].I[i], in["position_ids"].I[i] = int64(id), int64(done+i)
+	}
+	for i := range in["attention_mask"].I {
+		in["attention_mask"].I[i] = 1
+	}
+	for k, v := range past {
+		in[k] = v
+	}
+	out, err := c.m.Run(in)
+	if err != nil {
+		return 0, nil, fmt.Errorf("goonnx could not run the chat model: %v.", err)
+	}
+	logits := out["logits"]
+	if logits == nil || logits.Len() < n*c.vocab {
+		return 0, nil, errors.New("The chat model gave no answer.")
+	}
+	grown := make(map[string]*onnx.Tensor, len(past))
+	for k := range past {
+		if grown[k] = out["present"+strings.TrimPrefix(k, "past_key_values")]; grown[k] == nil {
+			return 0, nil, errors.New("The chat model gave no cache.")
+		}
+	}
+	return argmax(logits.F[(n-1)*c.vocab : n*c.vocab]), grown, nil
 }
 
 func hexSHA(b []byte) string {
@@ -90,19 +146,31 @@ func hexSHA(b []byte) string {
 	return hex.EncodeToString(h[:])
 }
 
-// promptIDs lays out SmolLM2's chat template for one user message, with
-// the markers as special tokens and the texts as plain text.
-func (c *chatModel) promptIDs(prompt string) []int {
+// prefixIDs is SmolLM2's chat template up to the user's words, with the
+// markers as special tokens and the texts as plain text.
+func (c *chatModel) prefixIDs() []int {
 	ids := []int{c.start}
 	ids = append(ids, c.tok.Encode("system\n"+chatSystem)...)
 	ids = append(ids, c.end)
 	ids = append(ids, c.tok.Encode("\n")...)
 	ids = append(ids, c.start)
-	ids = append(ids, c.tok.Encode("user\n"+prompt)...)
+	return append(ids, c.tok.Encode("user\n")...)
+}
+
+// messageIDs is the user's words and the rest of the template. The words
+// are trimmed, so they start with a non-space character and encode the same
+// on their own as after "user\n".
+func (c *chatModel) messageIDs(prompt string) []int {
+	ids := c.tok.Encode(strings.TrimSpace(prompt))
 	ids = append(ids, c.end)
 	ids = append(ids, c.tok.Encode("\n")...)
 	ids = append(ids, c.start)
 	return append(ids, c.tok.Encode("assistant\n")...)
+}
+
+// promptIDs is the whole prompt for one message.
+func (c *chatModel) promptIDs(prompt string) []int {
+	return append(c.prefixIDs(), c.messageIDs(prompt)...)
 }
 
 // Chat answers one message, greedily, calling emit with each new piece of
@@ -117,10 +185,10 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 	if strings.TrimSpace(prompt) == "" {
 		return st, errors.New("Type a message first.")
 	}
-	ids := c.promptIDs(prompt)
-	st.PromptTokens = len(ids)
-	if len(ids) > chatTotalTokens-chatReplyTokens {
-		return st, fmt.Errorf("Your message is too long for this model: %d tokens, and the limit is %d. Try a shorter one.", len(ids), chatTotalTokens-chatReplyTokens)
+	msg := c.messageIDs(prompt)
+	st.PromptTokens = len(c.prefix) + len(msg)
+	if st.PromptTokens > chatTotalTokens-chatReplyTokens {
+		return st, fmt.Errorf("Your message is too long for this model: %d tokens, and the limit is %d. Try a shorter one.", st.PromptTokens, chatTotalTokens-chatReplyTokens)
 	}
 	began := time.Now()
 	defer func() {
@@ -130,48 +198,19 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 		}
 	}()
 
-	past := map[string]*onnx.Tensor{}
-	for l := 0; l < c.layers; l++ {
-		for _, kv := range []string{"key", "value"} {
-			past[fmt.Sprintf("past_key_values.%d.%s", l, kv)] = onnx.NewFloat(1, c.kvHeads, 0, c.headDim)
-		}
-	}
 	var text utf8Stream
-	feed, done := ids, 0
+	past, feed, done := c.prefixPast, msg, len(c.prefix)
 	st.Reason = "limit"
 	for st.Tokens < chatReplyTokens && done+len(feed) <= chatTotalTokens {
 		if stop() {
 			st.Reason = "stopped"
 			break
 		}
-		n := len(feed)
-		in := map[string]*onnx.Tensor{
-			"input_ids":      onnx.NewInt(1, n),
-			"attention_mask": onnx.NewInt(1, done+n),
-			"position_ids":   onnx.NewInt(1, n),
-		}
-		for i, id := range feed {
-			in["input_ids"].I[i], in["position_ids"].I[i] = int64(id), int64(done+i)
-		}
-		for i := range in["attention_mask"].I {
-			in["attention_mask"].I[i] = 1
-		}
-		for k, v := range past {
-			in[k] = v
-		}
-		out, err := c.m.Run(in)
+		next, grown, err := c.step(feed, done, past)
 		if err != nil {
-			return st, fmt.Errorf("goonnx could not run the chat model: %v.", err)
+			return st, err
 		}
-		logits := out["logits"]
-		if logits == nil || logits.Len() < n*c.vocab {
-			return st, errors.New("The chat model gave no answer.")
-		}
-		next := argmax(logits.F[(n-1)*c.vocab : n*c.vocab])
-		for k := range past {
-			past[k] = out["present"+strings.TrimPrefix(k, "past_key_values")]
-		}
-		done += n
+		past, done = grown, done+len(feed)
 		if next == c.end || next == c.eot {
 			st.Reason = "done"
 			break

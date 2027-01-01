@@ -30,7 +30,9 @@ func chatSession(t *testing.T) *Session {
 func TestChatPromptTooLong(t *testing.T) {
 	tok := smolTokenizer(t)
 	// No model: any model call would fail, so the check must come first.
-	s := &Session{chat: &chatModel{tok: tok}}
+	c := &chatModel{tok: tok, start: 1, end: 2, eot: 0}
+	c.prefix = c.prefixIDs()
+	s := &Session{chat: c}
 	_, err := s.Chat(strings.Repeat("word ", 600), func(string) {}, func() bool { return false })
 	if err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Fatalf("got %v, want a too-long error", err)
@@ -44,7 +46,9 @@ func TestChatFrance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply.String(), "Paris") || st.Reason != "done" || st.Tokens > 128 || st.PromptTokens == 0 {
+	// The cached template prefix must not change the answer: ONNX Runtime,
+	// running the whole prompt, says exactly this.
+	if reply.String() != "The capital of France is Paris." || st.Reason != "done" || st.PromptTokens != 37 {
 		t.Fatalf("reply %q, stats %+v", reply.String(), st)
 	}
 	t.Logf("%q %+v", reply.String(), st)
@@ -112,7 +116,7 @@ func TestChatPromptMatchesTemplate(t *testing.T) {
 	if err := json.Unmarshal(b, &ref); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.promptIDs(ref.Question); !slices.Equal(got, ref.PromptIDs) {
+	if got := c.promptIDs("  " + ref.Question + "\n"); !slices.Equal(got, ref.PromptIDs) {
 		t.Fatalf("prompt ids %v, want %v", got, ref.PromptIDs)
 	}
 }
