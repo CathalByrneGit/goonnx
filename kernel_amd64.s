@@ -155,3 +155,129 @@ rowloop:
 	VMOVUPS Y1, 32(DX)
 	VZEROUPPER
 	RET
+
+// Even and odd terms use independent FMA chains. k is positive and even.
+// Two rows at a time keep all partial sums in registers on AVX2.
+TEXT ·pairedStoreAVX(SB), NOSPLIT, $0-48
+	MOVQ a+8(FP), SI
+	MOVQ lda+16(FP), R8
+	SHLQ $2, R8
+	MOVQ c+32(FP), DX
+	MOVQ ldc+40(FP), R9
+	SHLQ $2, R9
+	MOVQ $2, R10
+pairrows:
+	MOVQ k+0(FP), CX
+	MOVQ b+24(FP), DI
+	MOVQ SI, AX
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+	VXORPS Y4, Y4, Y4
+	VXORPS Y5, Y5, Y5
+	VXORPS Y6, Y6, Y6
+	VXORPS Y7, Y7, Y7
+pairloop:
+	VMOVUPS (DI), Y8
+	VMOVUPS 32(DI), Y9
+	VBROADCASTSS (AX), Y10
+	VBROADCASTSS (AX)(R8*1), Y11
+	VFMADD231PS Y8, Y10, Y0
+	VFMADD231PS Y9, Y10, Y1
+	VFMADD231PS Y8, Y11, Y2
+	VFMADD231PS Y9, Y11, Y3
+	VMOVUPS 64(DI), Y8
+	VMOVUPS 96(DI), Y9
+	VBROADCASTSS 4(AX), Y10
+	VBROADCASTSS 4(AX)(R8*1), Y11
+	VFMADD231PS Y8, Y10, Y4
+	VFMADD231PS Y9, Y10, Y5
+	VFMADD231PS Y8, Y11, Y6
+	VFMADD231PS Y9, Y11, Y7
+	ADDQ $8, AX
+	ADDQ $128, DI
+	SUBQ $2, CX
+	JNZ pairloop
+	VADDPS Y4, Y0, Y0
+	VADDPS Y5, Y1, Y1
+	VADDPS Y6, Y2, Y2
+	VADDPS Y7, Y3, Y3
+	VMOVUPS Y0, (DX)
+	VMOVUPS Y1, 32(DX)
+	VMOVUPS Y2, (DX)(R9*1)
+	VMOVUPS Y3, 32(DX)(R9*1)
+	LEAQ (SI)(R8*2), SI
+	LEAQ (DX)(R9*2), DX
+	DECQ R10
+	JNZ pairrows
+	VZEROUPPER
+	RET
+
+// Same reduction for packed or strided single-row projections.
+TEXT ·pairedRowAVX(SB), NOSPLIT, $0-40
+	MOVQ k+0(FP), CX
+	MOVQ a+8(FP), SI
+	MOVQ b+16(FP), DI
+	MOVQ stride+24(FP), R8
+	SHLQ $2, R8
+	MOVQ c+32(FP), DX
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+evenOdd:
+	VBROADCASTSS (SI), Y4
+	VBROADCASTSS 4(SI), Y5
+	VFMADD231PS (DI), Y4, Y0
+	VFMADD231PS 32(DI), Y4, Y1
+	VFMADD231PS (DI)(R8*1), Y5, Y2
+	VFMADD231PS 32(DI)(R8*1), Y5, Y3
+	ADDQ $8, SI
+	LEAQ (DI)(R8*2), DI
+	SUBQ $2, CX
+	JNZ evenOdd
+	VADDPS Y2, Y0, Y0
+	VADDPS Y3, Y1, Y1
+	VMOVUPS Y0, (DX)
+	VMOVUPS Y1, 32(DX)
+	VZEROUPPER
+	RET
+
+// Accumulate the two contiguous halves independently, matching split2's
+// four-row path. The caller guarantees positive even k.
+TEXT ·halvesRowAVX(SB), NOSPLIT, $0-40
+	MOVQ k+0(FP), CX
+	SHRQ $1, CX
+	MOVQ a+8(FP), SI
+	MOVQ b+16(FP), DI
+	MOVQ stride+24(FP), R8
+	SHLQ $2, R8
+	MOVQ c+32(FP), DX
+	LEAQ (SI)(CX*4), R9
+	MOVQ CX, R10
+	IMULQ R8, R10
+	ADDQ DI, R10
+	VXORPS Y0, Y0, Y0
+	VXORPS Y1, Y1, Y1
+	VXORPS Y2, Y2, Y2
+	VXORPS Y3, Y3, Y3
+halves:
+	VBROADCASTSS (SI), Y4
+	VBROADCASTSS (R9), Y5
+	VFMADD231PS (DI), Y4, Y0
+	VFMADD231PS 32(DI), Y4, Y1
+	VFMADD231PS (R10), Y5, Y2
+	VFMADD231PS 32(R10), Y5, Y3
+	ADDQ $4, SI
+	ADDQ $4, R9
+	ADDQ R8, DI
+	ADDQ R8, R10
+	DECQ CX
+	JNZ halves
+	VADDPS Y2, Y0, Y0
+	VADDPS Y3, Y1, Y1
+	VMOVUPS Y0, (DX)
+	VMOVUPS Y1, 32(DX)
+	VZEROUPPER
+	RET

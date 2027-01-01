@@ -1,4 +1,4 @@
-//go:build !purego && !split2 && !split4
+//go:build !purego && !split2 && !split4 && !interleave
 
 package goonnx
 

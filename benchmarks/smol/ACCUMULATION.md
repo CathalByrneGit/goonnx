@@ -25,9 +25,9 @@ go test -tags split2 -cpu 1 -run TestAccumulationOrder -bench BenchmarkAccumulat
 go test -tags split4 -cpu 1 -run TestAccumulationOrder -bench BenchmarkAccumulation -benchtime 150ms
 ```
 
-The two build tags are mutually exclusive. Neither is enabled by default.
+The split2, split4 and interleave build tags are mutually exclusive. All are opt-in. The current split2 implementation and the interleave experiment are described below.
 
-## Timing and decision
+## Initial timing and decision (8ce4698)
 
 Single-worker packed projections on a shared AMD EPYC 9V74, Go 1.26.1. The output width was 576. Each cell gives median microseconds across three 150 ms runs, rotating the order of the three binaries between rounds.
 
@@ -39,3 +39,46 @@ Single-worker packed projections on a shared AMD EPYC 9V74, Go 1.26.1. The outpu
 | 64 | 1536 | 1805.1 | 2201.3 | 2146.2 |
 
 Both prototypes slowed the measured 64-row projections by 18–22%. Full decoder timings in the CSV are exploratory medians over seven calls excluding prefill. They vary by prompt and run order. Keep the existing default. The next experiment should use multiple independent accumulators inside the SIMD loop to avoid the extra calls and temporary partial sums, then repeat the numerical checks on fresh inputs.
+
+## AVX2 register accumulation
+
+Two experiments target the overhead of temporary partial sums. Both apply only to even inner dimensions of at least 256 and preserve the same order across single-row and four-row paths.
+
+- **interleave** keeps independent even- and odd-index FMA chains in YMM registers. The four-row kernel takes two passes over the packed weight panel, each computing two rows. This fits eight partial vectors plus operands in the 16 available registers.
+- **split2** keeps the original contiguous halves. The single-row kernel reads two streams and reduces in registers. For four rows the existing store kernel writes the first half into the output. The accumulating kernel computes the second half independently and adds the first at the end. This avoids separate scratch buffers. The full-prefix output arrays were byte-identical to the previous split2 build for all four prompts.
+
+### Accuracy
+
+[Decoder results](avx.csv) reuse the matching default and split4 runs from the initial study. The same four prompts and 1,572,864 logits per build allow a direct numerical comparison. These prompts are now known to the experiment. The decoder timing columns span different runs on shared hardware.
+
+| Build | FP64 violations | ORT violations | Wrong tokens | Maximum cached vs full difference |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 112 | 346 | 0 | 0 |
+| Optimized split2 | 11 | 28 | 0 | 0 |
+| Interleave | 14 | 121 | 0 | 0 |
+| Split4 | 19 | 12 | 0 | 0 |
+
+All builds still exceed the strict gate on short prompts. The even/odd ordering improved FP64 accuracy over the default, but it gave more cross-runtime violations than the contiguous halves.
+
+### Performance
+
+[Raw measurements](avx_timing.csv) include four 100 ms samples per build per shape on one worker (Go 1.26.1, AMD EPYC 9V74). The order rotated by one build each round starting with default, interleave, optimized split2 and the original split2 from 8ce4698. Run the following for each build, omitting the tag for default.
+
+```sh
+go test -tags interleave -cpu 1 -run '^$' -bench '^Benchmark(Accumulation|PanelGEMM)$' -benchtime 100ms
+```
+
+Median time in microseconds for packed weights with 576 output columns.
+
+| Rows | Inner dimension | Default | Original split2 | Optimized split2 | Interleave |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 576 | 42.3 | 39.3 | 30.6 | 29.4 |
+| 1 | 1536 | 94.5 | 106.5 | 77.2 | 67.4 |
+| 64 | 576 | 596.3 | 682.3 | 673.0 | 634.3 |
+| 64 | 1536 | 1769.6 | 1884.2 | 2236.1 | 2434.4 |
+
+Both new builds improved the observed single-row medians and slowed both prefill shapes relative to default. Across the 12 additional panel shapes, the results were mixed. Even the Silero shape with inner dimension 128, which bypasses both experimental paths, varied by 37% between default and split2. The noise precludes a reliable end-to-end speed claim.
+
+Keep the default. Prioritize a dedicated-host replay of split2 because it preserved the prior accuracy with the lowest FP64 violation count. Switching the summation order solely for single-row calls would jeopardize exact agreement with full-prefix execution.
+
+Both variants passed [all 12 additional numerical checks](avx_accuracy.csv) against ORT on MobileNetV2, ResNet, OCR recognition and detection, MiniLM and Silero. Each model used one synthetic input (seed 45) per build. These checks cover correctness only.

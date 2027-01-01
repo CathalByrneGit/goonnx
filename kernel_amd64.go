@@ -30,6 +30,18 @@ func kern4x16Store(k int, a []float32, lda int, b []float32, c []float32, ldc in
 		_ = b[16*k-1]
 		_ = c[3*ldc+15]
 		if accumulationParts > 1 && k >= 256 && k%accumulationParts == 0 {
+			if interleave {
+				pairedStoreAVX(k, &a[0], lda, &b[0], &c[0], ldc)
+				return
+			}
+			if accumulationParts == 2 {
+				// The accumulating kernel adds C only after completing its dot
+				// product. Reuse the destination for the first half.
+				h := k / 2
+				kern4x16StoreAVX(h, &a[0], lda, &b[0], &c[0], ldc)
+				kern4x16AVX(h, &a[h], lda, &b[h*16], &c[0], ldc)
+				return
+			}
 			splitStore(k, a, lda, b, c, ldc)
 			return
 		}
@@ -57,6 +69,14 @@ func gemvSIMD(a, b []float32, stride int, c []float32) bool {
 	_ = b[(len(a)-1)*stride+15]
 	_ = c[15]
 	if accumulationParts > 1 && len(a) >= 256 && len(a)%accumulationParts == 0 {
+		if interleave {
+			pairedRowAVX(len(a), &a[0], &b[0], stride, &c[0])
+			return true
+		}
+		if accumulationParts == 2 {
+			halvesRowAVX(len(a), &a[0], &b[0], stride, &c[0])
+			return true
+		}
 		splitRow(a, b, stride, c)
 		return true
 	}
@@ -98,3 +118,12 @@ func reduceParts(pieces *[4][64]float32, offset int, c []float32) {
 		c[j] = v
 	}
 }
+
+//go:noescape
+func pairedStoreAVX(k int, a *float32, lda int, b, c *float32, ldc int)
+
+//go:noescape
+func pairedRowAVX(k int, a, b *float32, stride int, c *float32)
+
+//go:noescape
+func halvesRowAVX(k int, a, b *float32, stride int, c *float32)

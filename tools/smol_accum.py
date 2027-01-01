@@ -13,6 +13,9 @@ import onnxruntime as rt
 from smol_fp64 import weights, decode, violations
 
 
+BUILDS = {"1": "", "2": "split2", "4": "split4", "interleave": "interleave"}
+
+
 def fixtures(source, dest):
     dest.mkdir()
     for name in ("full.onnx", "cached.onnx"):
@@ -59,8 +62,8 @@ def summarize(checkpoint, original, held, dest):
             ids = np.load(root / f"tokens{prompt}.npy")
             ref = decode(w, ids[:-1], prompt)
             ort = np.load(root / f"logits{prompt}.npy").astype(float)
-            for parts in (1, 2, 4):
-                tag = label + str(parts)
+            for parts in BUILDS:
+                tag = label + parts
                 records = (dest / f"{tag}.jsonl").read_text().splitlines()
                 record = next(r for r in map(json.loads, records) if r["prompt"] == prompt)
                 y = np.load(dest / f"{tag}-{prompt}.npy").astype(float)
@@ -99,14 +102,14 @@ def main(checkpoint, original, dest):
         for name in ("full.onnx", "cached.onnx", "weights.bin", "tokens4.npy", "tokens64.npy",
                      "logits4.npy", "logits64.npy"):
             (source / name).hardlink_to(original / name)
-        for parts in (1, 2, 4):
-            flags = [] if parts == 1 else ["-tags", f"split{parts}"]
-            subprocess.run(["go", "build", *flags, "-o", work / str(parts), "./tools/decoder"],
+        for parts in BUILDS:
+            flags = ["-tags", BUILDS[parts]] if BUILDS[parts] else []
+            subprocess.run(["go", "build", *flags, "-o", work / parts, "./tools/decoder"],
                            check=True)
-        for parts in (4, 2, 1):
-            run(work / str(parts), held, dest, f"held{parts}")
-        for parts in (1, 2, 4):
-            run(work / str(parts), source, dest, f"original{parts}")
+        for parts in reversed(BUILDS):
+            run(work / parts, held, dest, f"held{parts}")
+        for parts in BUILDS:
+            run(work / parts, source, dest, f"original{parts}")
         summarize(checkpoint, source, held, dest)
 
 
