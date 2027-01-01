@@ -14,7 +14,7 @@ import (
 // SmolLM2's tokenizer does.
 type Tokenizer struct {
 	vocab   map[string]int
-	tokens  []string       // id to token text
+	tokens  []string // id to token text
 	ranks   map[[2]string]int
 	special map[string]int // special tokens by content
 	cache   map[string][]int
