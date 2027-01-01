@@ -85,7 +85,7 @@ func Inspect(b []byte) (*ModelInfo, error) {
 // ElemTypeName names an ONNX TensorProto data type.
 func ElemTypeName(t int64) string {
 	names := map[int64]string{dtFloat: "float32", dtUint8: "uint8", dtInt8: "int8", dtUint16: "uint16", dtInt16: "int16",
-		dtInt32: "int32", dtInt64: "int64", dtString: "string", dtBool: "bool", dtFloat16: "float16", dtDouble: "float64",
+		dtInt32: "int32", dtInt64: "int64", dtString: "string", dtBool: "bool", dtBF16: "bfloat16", dtFloat16: "float16", dtDouble: "float64",
 		dtUint32: "uint32", dtUint64: "uint64"}
 	if n, ok := names[t]; ok {
 		return n

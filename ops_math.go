@@ -20,29 +20,32 @@ func init() {
 }
 
 func opMatMul(n *node, in []*Tensor) ([]*Tensor, error) {
-	var bias []float32
-	if a, ok := n.aux.(*matmulAux); ok {
-		bias = a.bias
+	if n.bf16 {
+		return matmulBF(n, in[0], in[1])
 	}
-	out, err := matmulBias(in[0], in[1], bias)
+	aux, _ := n.aux.(*matmulAux)
+	out, err := matmulBias(in[0], in[1], aux, n.packed)
 	if err != nil {
 		return nil, err
 	}
 	return []*Tensor{out}, nil
 }
 
-func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil) }
+func matmul(a, b *Tensor) (*Tensor, error) { return matmulBias(a, b, nil, nil) }
 
 // matmulBias is matmul adding bias (over the last axis, nil for none) to each
 // output row as gemm finishes it.
-func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
+func matmulBias(a, b *Tensor, aux *matmulAux, packed []float32) (*Tensor, error) {
 	var epi rowEpi
-	if bias != nil {
+	if aux != nil {
 		epi = func(_, j0 int, c []float32) {
-			bb := bias[j0 : j0+len(c)]
-			for j := range c {
-				c[j] = bb[j] + c[j]
+			if aux.bias != nil {
+				bb := aux.bias[j0 : j0+len(c)]
+				for j := range c {
+					c[j] = bb[j] + c[j]
+				}
 			}
+			aux.act.apply(c)
 		}
 	}
 	as, bs := append([]int(nil), a.Shape...), append([]int(nil), b.Shape...)
@@ -71,7 +74,7 @@ func matmulBias(a, b *Tensor, bias []float32) (*Tensor, error) {
 	nb := numel(batch)
 	if len(batchB) == 0 || numel(batchB) == 1 && len(batchA) >= len(batchB) && equalShape(batch, batchA) {
 		// fold A's batch into rows: one big GEMM
-		gemmEpi(nb*M, N, K, af, bf, out.F, false, true, epi)
+		dense(nb*M, N, K, af, bf, packed, out.F, epi)
 	} else {
 		sa, sb := bstrides(batchA, batch), bstrides(batchB, batch)
 		idx := make([]int, len(batch))
@@ -127,7 +130,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 	if n.attrInt("transB", 0) == 1 {
 		if cached, ok := n.aux.([]float32); ok {
 			bf = cached
-		} else {
+		} else if n.packed == nil {
 			bf = transpose2D(bf, K2, N)
 		}
 		K2, N = N, K2
@@ -136,11 +139,9 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 		return nil, fmt.Errorf("gemm: shape mismatch")
 	}
 	out := newFloatRaw(M, N) // sgemm writes all of C
-	sgemm(M, N, K, af, bf, out.F, false)
+	dense(M, N, K, af, bf, n.packed, out.F, nil)
 	if alpha != 1 {
-		for i := range out.F {
-			out.F[i] *= alpha
-		}
+		scaleSlice(out.F, alpha)
 	}
 	if len(in) > 2 && in[2] != nil && beta != 0 {
 		c := in[2]
@@ -157,7 +158,7 @@ func opGemm(n *node, in []*Tensor) ([]*Tensor, error) {
 
 func init() {
 	preparers["Gemm"] = func(n *node, consts map[string]*Tensor) {
-		if n.attrInt("transB", 0) != 1 {
+		if n.packed != nil || n.attrInt("transB", 0) != 1 {
 			return
 		}
 		if b, ok := consts[n.inputs[1]]; ok {
@@ -208,6 +209,10 @@ func softmax(n *node, x *Tensor, logOut bool) ([]*Tensor, error) {
 				}
 			} else {
 				inv := float32(1 / s)
+				if inner == 1 {
+					scaleSlice(out.F[base:base+length], inv)
+					continue
+				}
 				for k := 0; k < length; k++ {
 					out.F[base+k*inner] *= inv
 				}
@@ -442,7 +447,12 @@ func opLayerNorm(n *node, in []*Tensor) ([]*Tensor, error) {
 				v += d * d
 			}
 			inv := 1 / math.Sqrt(v/float64(inner)+eps)
-			for i, a := range src {
+			start := 0
+			if bias != nil {
+				start = vectorNorm(dst, src, scale.F, bias.F, mean, inv)
+			}
+			for i := start; i < len(src); i++ {
+				a := src[i]
 				y := float32((float64(a) - mean) * inv)
 				y *= scale.F[i%len(scale.F)]
 				if bias != nil {

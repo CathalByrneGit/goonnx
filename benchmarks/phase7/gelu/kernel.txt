@@ -1,0 +1,16 @@
+goos: linux
+goarch: amd64
+pkg: github.com/CathalByrneGit/goonnx
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkExpandedGelu/expanded         	      92	   2553868 ns/op	  399298 B/op	      35 allocs/op
+BenchmarkExpandedGelu/expanded         	      97	   2480707 ns/op	  395024 B/op	      35 allocs/op
+BenchmarkExpandedGelu/expanded         	     100	   2982106 ns/op	  395024 B/op	      35 allocs/op
+BenchmarkExpandedGelu/expanded         	     100	   2165913 ns/op	  395024 B/op	      35 allocs/op
+BenchmarkExpandedGelu/expanded         	     100	   2438538 ns/op	  395024 B/op	      35 allocs/op
+BenchmarkExpandedGelu/fused            	     183	   1288472 ns/op	  391547 B/op	       8 allocs/op
+BenchmarkExpandedGelu/fused            	     183	   1292163 ns/op	  393696 B/op	       9 allocs/op
+BenchmarkExpandedGelu/fused            	     196	   1295857 ns/op	  393696 B/op	       9 allocs/op
+BenchmarkExpandedGelu/fused            	     188	   1335658 ns/op	  393696 B/op	       9 allocs/op
+BenchmarkExpandedGelu/fused            	     184	   1391237 ns/op	  393696 B/op	       9 allocs/op
+PASS
+ok  	github.com/CathalByrneGit/goonnx	2.484s

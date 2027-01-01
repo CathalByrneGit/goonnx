@@ -29,7 +29,7 @@ func (m *Model) buildIf(np *nodeProto, dir string) (*node, []string, error) {
 				return nil, nil, err
 			}
 			// names in a branch shadow nothing outside it (ONNX forbids it)
-			m.consts[init.Name] = t
+			m.addInitializer(init, t)
 			local[init.Name] = true
 		}
 		nodes, miss, err := m.buildNodes(g, dir)
@@ -61,7 +61,7 @@ func (m *Model) buildIf(np *nodeProto, dir string) (*node, []string, error) {
 	if len(np.Inputs) != 1 {
 		return nil, nil, fmt.Errorf("onnx: If node %s takes %d inputs", np.Name, len(np.Inputs))
 	}
-	n := &node{name: np.Name, opType: "If", inputs: append([]string{np.Inputs[0]}, captured...), outputs: np.Outputs, opset: m.Opset}
+	n := &node{aux: &branches, name: np.Name, opType: "If", inputs: append([]string{np.Inputs[0]}, captured...), outputs: np.Outputs, opset: m.Opset}
 	n.fn = func(n *node, in []*Tensor) ([]*Tensor, error) {
 		cond := in[0]
 		if cond.Len() != 1 {

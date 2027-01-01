@@ -20,27 +20,42 @@ func ReadNpy(path string) (*Tensor, error) {
 		return nil, err
 	}
 	defer f.Close()
-	r := bufio.NewReader(f)
+	return DecodeNpy(bufio.NewReader(f))
+}
+
+// npyMaxElems bounds the element count a .npy header may declare, so a
+// damaged or hostile file cannot make the reader allocate without limit.
+const npyMaxElems = 1 << 31
+
+// DecodeNpy reads a little-endian .npy stream (float32/float64/int64/int32/uint8/bool).
+func DecodeNpy(r io.Reader) (*Tensor, error) {
 	magic := make([]byte, 8)
 	if _, err := io.ReadFull(r, magic); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("npy: file too short")
 	}
 	if !bytes.HasPrefix(magic, []byte("\x93NUMPY")) {
-		return nil, fmt.Errorf("npy: bad magic")
+		return nil, fmt.Errorf("npy: not a .npy file")
 	}
 	var hlen int
 	if magic[6] == 1 {
 		var l uint16
-		binary.Read(r, binary.LittleEndian, &l)
+		if err := binary.Read(r, binary.LittleEndian, &l); err != nil {
+			return nil, fmt.Errorf("npy: file too short")
+		}
 		hlen = int(l)
 	} else {
 		var l uint32
-		binary.Read(r, binary.LittleEndian, &l)
+		if err := binary.Read(r, binary.LittleEndian, &l); err != nil {
+			return nil, fmt.Errorf("npy: file too short")
+		}
+		if l > 1<<20 {
+			return nil, fmt.Errorf("npy: header too long")
+		}
 		hlen = int(l)
 	}
 	hdr := make([]byte, hlen)
 	if _, err := io.ReadFull(r, hdr); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("npy: header cut off")
 	}
 	h := string(hdr)
 	descr := regexp.MustCompile(`'descr':\s*'([^']+)'`).FindStringSubmatch(h)
@@ -52,22 +67,32 @@ func ReadNpy(path string) (*Tensor, error) {
 		return nil, fmt.Errorf("npy: fortran order not supported")
 	}
 	var shape []int
+	n := 1
 	for _, s := range strings.Split(shp[1], ",") {
 		s = strings.TrimSpace(s)
 		if s == "" {
 			continue
 		}
 		v, err := strconv.Atoi(s)
-		if err != nil {
-			return nil, err
+		if err != nil || v < 0 {
+			return nil, fmt.Errorf("npy: bad dimension %q", s)
 		}
+		if v > 0 && n > npyMaxElems/v {
+			return nil, fmt.Errorf("npy: shape (%s) is too large", shp[1])
+		}
+		n *= v
 		shape = append(shape, v)
 	}
-	data, err := io.ReadAll(r)
-	if err != nil {
-		return nil, err
+	size := map[string]int{"<f4": 4, "<f8": 8, "<i8": 8, "<i4": 4, "|i1": 1, "|u1": 1, "|b1": 1}[descr[1]]
+	if size == 0 {
+		return nil, fmt.Errorf("npy: unsupported dtype %s", descr[1])
 	}
-	n := numel(shape)
+	// Read what is there, up to what the header claims: a damaged header
+	// cannot make the reader allocate more than the file holds.
+	data, err := io.ReadAll(io.LimitReader(r, int64(n)*int64(size)))
+	if err != nil || len(data) != n*size {
+		return nil, fmt.Errorf("npy: data cut off (expected %d bytes for shape %v)", n*size, shape)
+	}
 	switch descr[1] {
 	case "<f4":
 		t := NewFloat(shape...)
@@ -93,21 +118,32 @@ func ReadNpy(path string) (*Tensor, error) {
 			t.I[i] = int64(int32(binary.LittleEndian.Uint32(data[i*4:])))
 		}
 		return t, nil
-	case "|u1", "|b1":
+	default: // |i1, |u1, |b1
 		t := NewInt(shape...)
 		for i := 0; i < n; i++ {
 			t.I[i] = int64(data[i])
+			if descr[1] == "|i1" {
+				t.I[i] = int64(int8(data[i]))
+			}
 		}
 		if descr[1] == "|b1" {
 			t.DType = Bool
 		}
 		return t, nil
 	}
-	return nil, fmt.Errorf("npy: unsupported dtype %s", descr[1])
 }
 
-// WriteNpy saves a tensor as .npy (float32 or int64).
+// WriteNpy saves a tensor as .npy (float32, int64 or bool).
 func WriteNpy(path string, t *Tensor) error {
+	var buf bytes.Buffer
+	if err := EncodeNpy(&buf, t); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+// EncodeNpy writes a tensor in .npy format (float32, int64 or bool).
+func EncodeNpy(w io.Writer, t *Tensor) error {
 	descr := "<f4"
 	if t.DType == Int64 {
 		descr = "<i8"
@@ -139,5 +175,6 @@ func WriteNpy(path string, t *Tensor) error {
 			buf.WriteByte(byte(v))
 		}
 	}
-	return os.WriteFile(path, buf.Bytes(), 0o644)
+	_, err := w.Write(buf.Bytes())
+	return err
 }

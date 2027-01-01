@@ -52,3 +52,21 @@ func TestRNN(t *testing.T) {
 		})
 	}
 }
+
+func TestRecurrentLayout(t *testing.T) {
+	for _, n := range []int{31, 128} {
+		const k = 129
+		raw := benchTensor(n, k)
+		w := recurrentLayout(raw.F, n, k)
+		for _, m := range []int{1, 5, 8} {
+			a := benchTensor(m, k)
+			want := make([]float32, m*n)
+			gemmScalar(m, n, k, a.F, transpose2D(raw.F, n, k), want, false)
+			for _, par := range []bool{false, true} {
+				got := make([]float32, m*n)
+				w.multiply(m, n, k, a.F, got, par)
+				checkKernel(t, got, want)
+			}
+		}
+	}
+}

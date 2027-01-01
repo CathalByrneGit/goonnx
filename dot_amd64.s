@@ -1,0 +1,38 @@
+//go:build !purego
+#include "textflag.h"
+TEXT ·vnniDot(SB), NOSPLIT, $0-32
+	MOVQ a+0(FP), SI
+	MOVQ b+8(FP), DI
+	MOVQ n+16(FP), CX
+	MOVQ s+24(FP), DX
+	VPXORD Z0, Z0, Z0
+loop:
+	VMOVDQU32 (SI), Z1
+	VPDPBUSD (DI), Z1, Z0
+	ADDQ $64, SI
+	ADDQ $64, DI
+	SUBQ $64, CX
+	JNZ loop
+	VMOVDQU32 Z0, (DX)
+	VZEROUPPER
+	RET
+
+TEXT ·bfDot(SB), NOSPLIT, $0-32
+	MOVQ a+0(FP), SI
+	MOVQ b+8(FP), DI
+	MOVQ n+16(FP), CX
+	MOVQ s+24(FP), DX
+	VPXORD Z0, Z0, Z0
+loop:
+	VMOVDQU32 (SI), Z1
+	VMOVDQU32 (DI), Z2
+	// VDPBF16PS Z2, Z1, Z0 (not in the Go 1.24 assembler)
+	LONG $0x4876f262
+	WORD $0xc252
+	ADDQ $64, SI
+	ADDQ $64, DI
+	SUBQ $32, CX
+	JNZ loop
+	VMOVUPS Z0, (DX)
+	VZEROUPPER
+	RET

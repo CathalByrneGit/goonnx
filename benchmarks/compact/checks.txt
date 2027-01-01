@@ -1,0 +1,24 @@
+QLinearMatMul 42 base pass 0.0 125240 4280 3544
+QLinearMatMul 42 compact pass 0.0 84120 4108 3488
+QLinearMatMul 42 paired pass 0.0
+QLinearConv 42 base pass 0.0 88288 4200 3556
+QLinearConv 42 compact pass 0.0 80360 4060 3484
+QLinearConv 42 paired pass 0.0
+ConvInteger 42 base pass 0.0 81800 4160 3540
+ConvInteger 42 compact pass 0.0 79176 4012 3484
+ConvInteger 42 paired pass 0.0
+MatMulInteger 42 base pass 0.0 124392 4212 3544
+MatMulInteger 42 compact pass 0.0 83272 4092 3484
+MatMulInteger 42 paired pass 0.0
+MatMulNBits 42 base pass 5.960464477539063e-08 86544 4144 3544
+MatMulNBits 42 compact pass 5.960464477539063e-08 81368 4016 3484
+MatMulNBits 42 paired pass 0.0
+minilm 42 base pass 2.4437904357910156e-06 146873456 152988 3540
+minilm 42 compact pass 2.4437904357910156e-06 55078592 113928 3488
+minilm 42 paired pass 0.0
+minilm 43 compact pass 2.5033950805664062e-06 55078752 114080 3484
+minilm 43 base pass 2.5033950805664062e-06 146878456 153056 3556
+minilm 43 paired pass 0.0
+minilm 44 base pass 2.0265579223632812e-06 146873136 152976 3540
+minilm 44 compact pass 2.0265579223632812e-06 55078592 113892 3484
+minilm 44 paired pass 0.0

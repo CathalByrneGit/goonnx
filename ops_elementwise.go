@@ -167,6 +167,10 @@ func init() {
 			src := in[0].F
 			parallelFor(len(src), 8, func(lo, hi int) {
 				d, s := out.F[lo:hi], src[lo:hi]
+				if name == "Relu" {
+					reluSlice(d, s)
+					return
+				}
 				for i, v := range s {
 					d[i] = f(v)
 				}

@@ -1,0 +1,24 @@
+goos: linux
+goarch: amd64
+pkg: github.com/CathalByrneGit/goonnx
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkFixedKV/128/reuse=false         	    4051	     38003 ns/op	   68504 B/op	      15 allocs/op
+BenchmarkFixedKV/128/reuse=false         	    4027	     53268 ns/op	   68504 B/op	      15 allocs/op
+BenchmarkFixedKV/128/reuse=false         	    3274	     62414 ns/op	   68504 B/op	      15 allocs/op
+BenchmarkFixedKV/128/reuse=true          	    7093	     35157 ns/op	    2840 B/op	      12 allocs/op
+BenchmarkFixedKV/128/reuse=true          	    5850	     30125 ns/op	    2840 B/op	      12 allocs/op
+BenchmarkFixedKV/128/reuse=true          	    6562	     30075 ns/op	    2840 B/op	      12 allocs/op
+BenchmarkFixedKV/2048/reuse=false        	     302	   1246219 ns/op	 1066904 B/op	      15 allocs/op
+BenchmarkFixedKV/2048/reuse=false        	     189	    848119 ns/op	 1066904 B/op	      15 allocs/op
+BenchmarkFixedKV/2048/reuse=false        	     342	    615607 ns/op	 1066904 B/op	      15 allocs/op
+BenchmarkFixedKV/2048/reuse=true         	     567	    481198 ns/op	   18200 B/op	      12 allocs/op
+BenchmarkFixedKV/2048/reuse=true         	     382	    498982 ns/op	   18200 B/op	      12 allocs/op
+BenchmarkFixedKV/2048/reuse=true         	     382	    441839 ns/op	   18200 B/op	      12 allocs/op
+BenchmarkFixedKV/8192/reuse=false        	      37	   4729399 ns/op	 4261784 B/op	      15 allocs/op
+BenchmarkFixedKV/8192/reuse=false        	      52	   6243780 ns/op	 4261784 B/op	      15 allocs/op
+BenchmarkFixedKV/8192/reuse=false        	      87	   4128875 ns/op	 4261784 B/op	      15 allocs/op
+BenchmarkFixedKV/8192/reuse=true         	      57	   2941514 ns/op	   67352 B/op	      12 allocs/op
+BenchmarkFixedKV/8192/reuse=true         	      97	   2592141 ns/op	   67352 B/op	      12 allocs/op
+BenchmarkFixedKV/8192/reuse=true         	      92	   3102454 ns/op	   67352 B/op	      12 allocs/op
+PASS
+ok  	github.com/CathalByrneGit/goonnx	5.162s

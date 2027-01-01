@@ -1,7 +1,10 @@
 package goonnx
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -41,7 +44,14 @@ type node struct {
 	fn      opFunc
 	opset   int64
 	// cache for op-specific precomputation (e.g. packed weights); set at load.
-	aux any
+	aux        any
+	packed     []float32
+	bytes      *byteWeights
+	outputType int64
+	bf16       bool
+	bfloat     []uint16
+	strategy   string
+	win        []float32
 }
 
 type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
@@ -49,17 +59,20 @@ type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
 // Model is a loaded, optimised ONNX graph. It is immutable after loading and
 // safe for concurrent Run calls.
 type Model struct {
-	Producer string
-	Opset    int64
-	Inputs   []IOInfo
-	Outputs  []IOInfo
+	source      [32]byte
+	original    *Model
+	tunedShapes [][]int
+	Producer    string
+	Opset       int64
+	Inputs      []IOInfo
+	Outputs     []IOInfo
 	// Metadata holds the model's metadata_props, e.g. the character set of
 	// an OCR model ("character").
 	Metadata map[string]string
 
 	nodes    []*node
 	consts   map[string]*Tensor
-	lastUse  map[string]int
+	plan     executionPlan
 	outNames map[string]bool
 	fuseSeq  int
 	// constPtr holds the storage of every constant: a tensor sharing it
@@ -96,7 +109,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		return nil, fmt.Errorf("onnx: parse: %w", err)
 	}
 	m := &Model{
-		Producer: mp.ProducerName,
+		source: sha256.Sum256(b), Producer: mp.ProducerName,
 		Opset:    mp.Opsets[""],
 		Metadata: mp.Metadata,
 		consts:   map[string]*Tensor{},
@@ -106,12 +119,33 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		m.Opset = 13
 	}
 	g := mp.Graph
+	layouts := exclusiveWeights(g)
+	compact := make(map[string]compactWeight)
 	for _, init := range g.Initializers {
+		// Copy raw INT4 bytes directly. Do not retain the caller's model
+		// buffer or materialize an eight-times-larger temporary integer slice.
+		if layouts[init.Name] == packedNibbles && init.DataType == dtUint8 && init.DataLoc == 0 && len(init.RawData) > 0 {
+			shape, size, err := init.dimensions()
+			if err != nil {
+				return nil, err
+			}
+			if len(init.RawData) != size {
+				return nil, fmt.Errorf("onnx: invalid packed weight size for %q", init.Name)
+			}
+			compact[init.Name] = compactWeight{nibbles: append([]byte(nil), init.RawData...)}
+			m.consts[init.Name] = &Tensor{DType: Int64, Shape: shape}
+			continue
+		}
 		t, err := init.toTensor(dir)
 		if err != nil {
 			return nil, err
 		}
-		m.consts[init.Name] = t
+		m.addInitializer(init, t)
+		if init.DataType == dtUint8 || init.DataType == dtInt8 {
+			if p, ok := compactInitializer(t, layouts[init.Name]); ok {
+				compact[init.Name] = p
+			}
+		}
 	}
 	for _, in := range g.Inputs {
 		if _, isInit := m.consts[in.Name]; isInit {
@@ -128,6 +162,7 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 		return nil, err
 	}
 	m.nodes = nodes
+	attachWeights(nodes, compact)
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("onnx: unsupported operators: %s", strings.Join(uniq(missing), ", "))
 	}
@@ -137,9 +172,43 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 	if !opt.DisableOptimizations {
 		m.fuse()
 	}
+	// Folding and fusion can leave discarded nodes in the backing array.
+	clear(m.nodes[len(m.nodes):cap(m.nodes)])
+	detachTensorAttributes(m.nodes)
 	m.prepare()
 	m.computeLastUse()
 	return m, nil
+}
+
+// Include external weight contents in the tuning key. The protobuf
+// itself contains only the external path and offsets.
+func (m *Model) addInitializer(init *tensorProto, t *Tensor) {
+	m.consts[init.Name] = t
+	if init.DataLoc != 1 {
+		return
+	}
+	h := sha256.New()
+	h.Write(m.source[:])
+	// Keep the canonical little-endian tuning key without allocating a
+	// binary.Write buffer for each block of expanded weights.
+	var buf [4096]byte
+	for data := t.F; len(data) > 0; {
+		n := min(len(data), len(buf)/4)
+		for i, v := range data[:n] {
+			binary.LittleEndian.PutUint32(buf[i*4:], math.Float32bits(v))
+		}
+		h.Write(buf[:4*n])
+		data = data[n:]
+	}
+	for data := t.I; len(data) > 0; {
+		n := min(len(data), len(buf)/8)
+		for i, v := range data[:n] {
+			binary.LittleEndian.PutUint64(buf[i*8:], uint64(v))
+		}
+		h.Write(buf[:8*n])
+		data = data[n:]
+	}
+	copy(m.source[:], h.Sum(nil))
 }
 
 func uniq(s []string) []string {
@@ -160,6 +229,20 @@ func uniq(s []string) []string {
 func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error) {
 	var nodes []*node
 	var missing []string
+	// Runtime integers use int64 storage. Preserve declared zero-point
+	// signedness even when a Constant node is folded away.
+	types := make(map[string]int64)
+	bf := make(map[string]bool)
+	for _, v := range g.Inputs {
+		types[v.Name] = v.ElemType
+	}
+	for _, v := range g.Outputs {
+		types[v.Name] = v.ElemType
+	}
+	for _, init := range g.Initializers {
+		types[init.Name] = init.DataType
+		bf[init.Name] = init.DataType == dtBF16 && len(init.Dims) == 2
+	}
 	for _, np := range g.Nodes {
 		op := np.OpType
 		if np.Domain != "" && np.Domain != "ai.onnx" {
@@ -183,12 +266,23 @@ func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error)
 			inputs: np.Inputs, outputs: np.Outputs, attrs: np.Attrs,
 			fn: fn, opset: m.Opset,
 		}
-		if op == "QuantizeLinear" && len(np.Inputs) > 2 {
-			for _, init := range g.Initializers {
-				if init.Name == np.Inputs[2] {
-					n.aux = init.DataType
-				}
+		if op == "Constant" && len(n.outputs) == 1 {
+			if attr := n.attrs["value"]; attr != nil && attr.T != nil {
+				types[n.outputs[0]] = attr.T.DataType
+				bf[n.outputs[0]] = attr.T.DataType == dtBF16 && len(attr.T.Dims) == 2
 			}
+		}
+		if op == "MatMul" && len(n.inputs) > 1 && bf[n.inputs[1]] {
+			n.bf16 = true
+		}
+		if (op == "QLinearConv" || op == "QLinearMatMul") && len(n.inputs) >= 8 {
+			n.outputType = types[n.inputs[7]]
+			if n.outputType == 0 && len(n.outputs) > 0 {
+				n.outputType = types[n.outputs[0]]
+			}
+		}
+		if op == "QuantizeLinear" && len(n.inputs) > 2 {
+			n.aux = types[n.inputs[2]]
 		}
 		nodes = append(nodes, n)
 	}
@@ -244,6 +338,7 @@ func (m *Model) anyOutputIsGraphOutput(n *node) bool {
 
 // prepare lets ops precompute data from constant inputs (e.g. weight packing).
 func (m *Model) prepare() {
+	m.prepareWeights()
 	for _, n := range m.nodes {
 		if p, ok := preparers[n.opType]; ok {
 			p(n, m.consts)
@@ -258,12 +353,7 @@ func (m *Model) computeLastUse() {
 			m.constPtr[p] = true
 		}
 	}
-	m.lastUse = map[string]int{}
-	for i, n := range m.nodes {
-		for _, in := range n.inputs {
-			m.lastUse[in] = i
-		}
-	}
+	m.plan = m.planSlots()
 }
 
 // consumers counts how many nodes read each value.
@@ -303,39 +393,49 @@ func (m *Model) Run(inputs map[string]*Tensor) (map[string]*Tensor, error) {
 
 // RunProfile is Run with optional per-operator timing.
 func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]*Tensor, error) {
-	vals := make(map[string]*Tensor, len(m.nodes)*2)
-	for _, in := range m.Inputs {
+	return m.execute(inputs, prof, nil, false)
+}
+
+// RunWithKVCache permits fixed-capacity Microsoft Attention nodes to append
+// to exclusive graph inputs. Give each stream separate writable cache tensors.
+// Present may alias past. On failure discard any writes beyond the old length.
+// Call Run instead when a prefix must remain immutable.
+func (m *Model) RunWithKVCache(inputs map[string]*Tensor) (map[string]*Tensor, error) {
+	return m.execute(inputs, nil, nil, true)
+}
+
+func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor), reuseKV bool) (map[string]*Tensor, error) {
+	if m.original != nil && !m.matches(inputs, m.tunedShapes) {
+		return m.original.execute(inputs, prof, nil, reuseKV)
+	}
+	vals := append([]*Tensor(nil), m.plan.initial...)
+	for i, in := range m.Inputs {
 		t, ok := inputs[in.Name]
 		if !ok {
 			return nil, fmt.Errorf("onnx: missing input %q", in.Name)
 		}
-		vals[in.Name] = t
+		vals[m.plan.inputs[i]] = t
 	}
 	// Intermediate buffers go back to the pool when the last value using
 	// them is released. refs counts the live values sharing each storage;
 	// the caller's inputs and the model's constants are never recycled.
 	refs := map[unsafe.Pointer]int{}
 	foreign := map[unsafe.Pointer]bool{}
-	for _, t := range vals {
-		if p := dataPtr(t); p != nil {
+	for _, id := range m.plan.inputs {
+		if p := dataPtr(vals[id]); p != nil {
 			foreign[p] = true
 		}
 	}
-	get := func(name string) *Tensor {
-		if t, ok := vals[name]; ok {
-			return t
-		}
-		return m.consts[name]
-	}
 	ins := make([]*Tensor, 0, 8)
 	for i, n := range m.nodes {
+		slots := m.plan.nodes[i]
 		ins = ins[:0]
-		for _, name := range n.inputs {
+		for j, name := range n.inputs {
 			if name == "" {
 				ins = append(ins, nil)
 				continue
 			}
-			t := get(name)
+			t := vals[slots.read[j]]
 			if t == nil {
 				return nil, fmt.Errorf("onnx: node %s (%s): input %q not available", n.name, n.opType, name)
 			}
@@ -345,37 +445,41 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		if prof != nil {
 			start = time.Now()
 		}
-		outs, err := n.fn(n, ins)
+		var outs []*Tensor
+		var err error
+		if reuseKV && slots.reuseKV {
+			outs, err = attention(n, ins, exclusiveCache(inputs, n.inputs[4]))
+		} else {
+			outs, err = n.fn(n, ins)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("onnx: node %s (%s): %w", n.name, n.opType, err)
+		}
+		if observe != nil {
+			observe(i, ins, outs)
 		}
 		if prof != nil {
 			prof[n.opType] += time.Since(start)
 		}
 		for j, o := range n.outputs {
 			if o != "" && j < len(outs) {
-				if old, ok := vals[o]; ok {
+				id := slots.write[j]
+				if old := vals[id]; old != nil {
 					// a value written twice: drop the old one's claim
 					if p := dataPtr(old); p != nil {
 						refs[p]--
 					}
 				}
-				vals[o] = outs[j]
+				vals[id] = outs[j]
 				if p := dataPtr(outs[j]); p != nil {
 					refs[p]++
 				}
 			}
 		}
 		// release intermediates no longer needed
-		for _, name := range n.inputs {
-			if m.lastUse[name] != i || m.outNames[name] {
-				continue
-			}
-			t, ok := vals[name]
-			if !ok {
-				continue // a constant, or a name this node reads twice
-			}
-			delete(vals, name)
+		for _, id := range slots.release {
+			t := vals[id]
+			vals[id] = nil
 			p := dataPtr(t)
 			if p == nil || foreign[p] || m.constPtr[p] {
 				continue
@@ -387,8 +491,8 @@ func (m *Model) RunProfile(inputs map[string]*Tensor, prof Profile) (map[string]
 		}
 	}
 	res := make(map[string]*Tensor, len(m.Outputs))
-	for _, o := range m.Outputs {
-		t := get(o.Name)
+	for j, o := range m.Outputs {
+		t := vals[m.plan.outputs[j]]
 		if t == nil {
 			return nil, fmt.Errorf("onnx: output %q not produced", o.Name)
 		}
@@ -448,4 +552,42 @@ func toInts(v []int64) []int {
 		out[i] = int(x)
 	}
 	return out
+}
+
+// A small tensor attribute such as ConstantOfShape's fill value must
+// not keep the entire input protobuf reachable after loading.
+func detachTensorAttributes(nodes []*node) {
+	for _, n := range nodes {
+		for _, attr := range n.attrs {
+			if t := attr.T; t != nil && t.RawData != nil {
+				t.RawData = append([]byte(nil), t.RawData...)
+			}
+		}
+		if branches, ok := n.aux.(*[2]branch); ok {
+			for _, b := range branches {
+				detachTensorAttributes(b.nodes)
+			}
+		}
+	}
+}
+
+// Separate graph input names can still refer to overlapping caller slices.
+// Compare address ranges only. No integer is converted back to a pointer.
+func exclusiveCache(inputs map[string]*Tensor, name string) bool {
+	cache := inputs[name]
+	if cache == nil || len(cache.F) == 0 {
+		return false
+	}
+	start := uintptr(dataPtr(cache))
+	end := start + uintptr(len(cache.F))*unsafe.Sizeof(float32(0))
+	for other, t := range inputs {
+		if other == name || t == nil || len(t.F) == 0 {
+			continue
+		}
+		at := uintptr(dataPtr(t))
+		if at < end && start < at+uintptr(len(t.F))*unsafe.Sizeof(float32(0)) {
+			return false
+		}
+	}
+	return true
 }

@@ -1,0 +1,24 @@
+--- a/ops_attention.go
++++ b/ops_attention.go
+@@ -135,0 +136 @@
++		weighted := make([]float64, d)
+@@ -178 +179 @@
+-					var dot float32
++					var dot float64
+@@ -180 +181 @@
+-						dot += qv[i] * v
++						dot += float64(qv[i]) * float64(v)
+@@ -182 +183 @@
+-					score[k] = float64(dot*scale + penalty(b, q, k))
++					score[k] = dot*float64(scale) + float64(penalty(b, q, k))
+@@ -192 +193 @@
+-					a := float32(score[k] / sum)
++					a := score[k] / sum
+@@ -194 +195 @@
+-						dst[i] += a * v
++						weighted[i] += a * float64(v)
+@@ -196,0 +198,4 @@
++				for i, v := range weighted {
++					dst[i] = float32(v)
++				}
++				clear(weighted)

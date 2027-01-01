@@ -177,11 +177,11 @@ func newRNNSpec(n *node, in []*Tensor, gates int, defActs []string) (*rnnSpec, e
 
 // project computes X·Wᵀ (+ bias) for every step of one direction:
 // [seq*batch, gates*hidden].
-func (s *rnnSpec) project(W []float32, bias []float32) []float32 {
+func (s *rnnSpec) project(n *node, d int, W []float32, bias []float32) []float32 {
 	G := s.gates * s.hidden
-	wt := transpose2D(W, G, s.input) // [input, G]
+	wt := n.recurrentMatrix(d, 0, W, G, s.input) // [input, G]
 	out := make([]float32, s.seq*s.batch*G)
-	sgemm(s.seq*s.batch, G, s.input, s.x, wt, out, false)
+	wt.multiply(s.seq*s.batch, G, s.input, s.x, out, true)
 	if bias != nil {
 		for r := 0; r < s.seq*s.batch; r++ {
 			row := out[r*G : (r+1)*G]
@@ -318,8 +318,8 @@ func opLSTM(n *node, in []*Tensor) ([]*Tensor, error) {
 				bias[j] = bf[j] + bf[G+j]
 			}
 		}
-		xw := s.project(slice3(in[1], d, G*s.input), bias)
-		rt := transpose2D(slice3(in[2], d, G*H), G, H) // [H, G]
+		xw := s.project(n, d, slice3(in[1], d, G*s.input), bias)
+		rt := n.recurrentMatrix(d, 1, slice3(in[2], d, G*H), G, H) // [H, G]
 		var pi, po, pf []float32
 		if P != nil {
 			p := slice3(P, d, 3*H)
@@ -328,7 +328,7 @@ func opLSTM(n *node, in []*Tensor) ([]*Tensor, error) {
 		hs, cs := s.initial(initH, d), s.initial(initC, d)
 		gates := make([]float32, s.batch*G)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, G, H, hs, rt, gates)
+			rt.multiply(s.batch, G, H, hs, gates, false)
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
 					continue // past this entry's length: state held, output zero
@@ -391,18 +391,18 @@ func opGRU(n *node, in []*Tensor) ([]*Tensor, error) {
 		} else {
 			rb = make([]float32, G)
 		}
-		xw := s.project(slice3(in[1], d, G*s.input), wb)
+		xw := s.project(n, d, slice3(in[1], d, G*s.input), wb)
 		R := slice3(in[2], d, G*H)
-		rzr := transpose2D(R[:2*H*H], 2*H, H) // [H, 2H] for z and r
-		rh := transpose2D(R[2*H*H:], H, H)    // [H, H]
+		rzr := n.recurrentMatrix(d, 1, R[:2*H*H], 2*H, H) // [H, 2H] for z and r
+		rh := n.recurrentMatrix(d, 2, R[2*H*H:], H, H)    // [H, H]
 		hs := s.initial(initH, d)
 		zr := make([]float32, s.batch*2*H)
 		hr := make([]float32, s.batch*H)
 		tmp := make([]float32, s.batch*H)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, 2*H, H, hs, rzr, zr)
+			rzr.multiply(s.batch, 2*H, H, hs, zr, false)
 			if lbr {
-				sgemmSerial(s.batch, H, H, hs, rh, hr) // Ht-1·Rhᵀ
+				rh.multiply(s.batch, H, H, hs, hr, false) // Ht-1·Rhᵀ
 			}
 			// z and r per entry, then the candidate
 			zs := make([]float32, s.batch*H)
@@ -424,7 +424,7 @@ func opGRU(n *node, in []*Tensor) ([]*Tensor, error) {
 				}
 			}
 			if !lbr {
-				sgemmSerial(s.batch, H, H, tmp, rh, hr)
+				rh.multiply(s.batch, H, H, tmp, hr, false)
 			}
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
@@ -479,12 +479,12 @@ func opRNN(n *node, in []*Tensor) ([]*Tensor, error) {
 				bias[j] = bf[j] + bf[H+j]
 			}
 		}
-		xw := s.project(slice3(in[1], d, H*s.input), bias)
-		rt := transpose2D(slice3(in[2], d, H*H), H, H)
+		xw := s.project(n, d, slice3(in[1], d, H*s.input), bias)
+		rt := n.recurrentMatrix(d, 1, slice3(in[2], d, H*H), H, H)
 		hs := s.initial(initH, d)
 		g := make([]float32, s.batch*H)
 		for i := 0; i < s.seq; i++ {
-			sgemmSerial(s.batch, H, H, hs, rt, g)
+			rt.multiply(s.batch, H, H, hs, g, false)
 			for b := 0; b < s.batch; b++ {
 				if i >= s.lens[b] {
 					continue
@@ -503,4 +503,76 @@ func opRNN(n *node, in []*Tensor) ([]*Tensor, error) {
 		}
 	})
 	return []*Tensor{y, st[0]}, nil
+}
+
+type recurrentWeight struct {
+	data   []float32
+	packed bool
+}
+
+func recurrentLayout(src []float32, rows, cols int) recurrentWeight {
+	if rows%panelW == 0 && rows*cols >= 4096 {
+		return recurrentWeight{data: packWeights(src, cols, rows, true), packed: true}
+	}
+	return recurrentWeight{data: transpose2D(src, rows, cols)}
+}
+
+func (w recurrentWeight) multiply(m, n, k int, a, out []float32, par bool) {
+	if !w.packed {
+		gemm(m, n, k, a, w.data, out, false, par)
+		return
+	}
+	if par {
+		dense(m, n, k, a, nil, w.data, out, nil)
+		return
+	}
+	for j := 0; j < n; j += panelW {
+		storePanel(m, k, a, w.data[j*k:], out[j:], n)
+	}
+}
+
+// The GRU candidate gate uses a separate projection from reset/update.
+type recurrentWeights struct {
+	w, r, candidate [2]recurrentWeight
+}
+
+func (n *node) prepareRecurrent(consts map[string]*Tensor, left *int) {
+	if len(n.inputs) < 3 {
+		return
+	}
+	cache := new(recurrentWeights)
+	for i := 1; i <= 2; i++ {
+		t := consts[n.inputs[i]]
+		if t == nil || len(t.Shape) != 3 || t.Shape[0] > 2 || len(t.F) == 0 || len(t.F) > *left {
+			continue
+		}
+		rows, cols := t.Shape[1], t.Shape[2]
+		if i == 2 && n.opType == "GRU" && rows != 3*cols {
+			continue
+		}
+		for d := 0; d < t.Shape[0]; d++ {
+			src := slice3(t, d, rows*cols)
+			switch {
+			case i == 1:
+				cache.w[d] = recurrentLayout(src, rows, cols)
+			case n.opType == "GRU":
+				cache.r[d] = recurrentLayout(src, 2*cols, cols)
+				cache.candidate[d] = recurrentLayout(src[2*cols*cols:], cols, cols)
+			default:
+				cache.r[d] = recurrentLayout(src, rows, cols)
+			}
+		}
+		*left -= len(t.F)
+	}
+	n.aux = cache
+}
+
+func (n *node) recurrentMatrix(d, part int, src []float32, rows, cols int) recurrentWeight {
+	if cache, ok := n.aux.(*recurrentWeights); ok {
+		w := [3]recurrentWeight{cache.w[d], cache.r[d], cache.candidate[d]}[part]
+		if w.data != nil && len(w.data) == rows*cols {
+			return w
+		}
+	}
+	return recurrentLayout(src, rows, cols)
 }

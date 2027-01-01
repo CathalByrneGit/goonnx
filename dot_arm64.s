@@ -1,0 +1,22 @@
+//go:build !purego
+#include "textflag.h"
+TEXT ·armDot(SB), NOSPLIT, $0-32
+	MOVD a+0(FP), R0
+	MOVD b+8(FP), R1
+	MOVD n+16(FP), R2
+	MOVD s+24(FP), R3
+	VEOR V0.B16, V0.B16, V0.B16
+	VEOR V4.B16, V4.B16, V4.B16
+	MOVD $128, R4
+	VDUP R4, V3.B16
+loop:
+	VLD1.P 16(R0), [V1.B16]
+	VLD1.P 16(R1), [V2.B16]
+	VEOR V3.B16, V1.B16, V1.B16
+	WORD $0x4e829420 // SDOT V0.4S, V1.16B, V2.16B
+	WORD $0x4e829464 // SDOT V4.4S, V3.16B, V2.16B
+	SUBS $16, R2, R2
+	BNE loop
+	VSUB V4.S4, V0.S4, V0.S4
+	VST1 [V0.S4], (R3)
+	RET

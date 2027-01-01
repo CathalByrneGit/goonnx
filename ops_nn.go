@@ -27,6 +27,7 @@ const (
 	actSigmoid
 	actHardSigmoid
 	actHardSwish
+	actSwishDiv
 	actLeakyRelu
 	actClip
 )
@@ -39,11 +40,7 @@ type activation struct {
 func (a activation) apply(x []float32) {
 	switch a.kind {
 	case actRelu:
-		for i, v := range x {
-			if v < 0 {
-				x[i] = 0
-			}
-		}
+		reluSlice(x, x)
 	case actSigmoid:
 		for i, v := range x {
 			x[i] = sigmoid(v)
@@ -51,6 +48,10 @@ func (a activation) apply(x []float32) {
 	case actHardSigmoid:
 		for i, v := range x {
 			x[i] = hardSigmoid(v, a.a, a.b)
+		}
+	case actSwishDiv:
+		for i, v := range x {
+			x[i] = v * min(max(v+3, 0), 6) / 6
 		}
 	case actHardSwish:
 		for i, v := range x {
@@ -242,7 +243,19 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 	// bias + fused steps for one output channel, applied by each conv path
 	// to its output as soon as it is computed
 	var chanEpi func(m int, o []float32)
-	if bias != nil || len(steps) > 0 {
+	if bias != nil && len(steps) == 1 && steps[0].act.kind == actClip && len(steps[0].scale) == 0 && len(steps[0].shift) == 0 {
+		lo, hi := steps[0].act.a, steps[0].act.b
+		chanEpi = func(m int, o []float32) {
+			b := bias[m]
+			start := 0
+			if b != 0 && lo < hi && hi > 0 {
+				start = vectorBiasClip(o, b, lo, hi)
+			}
+			for i := start; i < len(o); i++ {
+				o[i] = min(max(o[i]+b, lo), hi)
+			}
+		}
+	} else if bias != nil || len(steps) > 0 {
 		chanEpi = func(m int, o []float32) {
 			if bias != nil {
 				bv := bias[m]
@@ -259,10 +272,14 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 		xb := x.F[b*inSz : (b+1)*inSz]
 		ob := out.F[b*outSz : (b+1)*outSz]
 		switch {
+		case n.packed != nil && len(x.Shape) == 3 && p.OH == 1 && p.C == p.Cg && spatial < panelW:
+			convShort(p, xb, n.packed, ob, chanEpi)
+		case n.win != nil && winEligible(p):
+			winConv(p, xb, n.win, ob, par, chanEpi)
 		case p.group == p.C && p.Cg == 1 && p.M == p.C:
 			convDepthwise(p, xb, w.F, ob, par, chanEpi)
 		default:
-			convGemm(p, xb, w.F, ob, par, chanEpi)
+			convGemmMode(p, xb, w.F, ob, par, chanEpi, n.strategy)
 		}
 	}
 	if p.N >= threads() && p.N > 1 {
@@ -284,7 +301,10 @@ func opConv(n *node, in []*Tensor) ([]*Tensor, error) {
 
 const convColBlock = 1024
 
-func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
+func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(int, []float32)) {
+	convGemmMode(p, x, w, out, par, chanEpi, "")
+}
+func convGemmMode(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32), strategy string) {
 	spatial := p.OH * p.OW
 	Mg := p.M / p.group
 	K := p.Cg * p.KH * p.KW
@@ -300,6 +320,10 @@ func convGemm(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o
 		}
 		if pointwise {
 			gemmEpi(Mg, spatial, K, wg, xg, og, false, par, epi)
+			continue
+		}
+		if strategy != "im2col" && canPanel(p) && (p.OW%panelW == 0 || strategy == "panels") {
+			convPanels(p, xg, wg, og, par, epi)
 			continue
 		}
 		blocks := (spatial + convColBlock - 1) / convColBlock
@@ -382,11 +406,23 @@ func im2col(p convParams, x, col []float32, c0, c1 int) {
 
 func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
+	scratch := depthTileScratch(p)
 	pfor(par, p.C, spatial*p.KH*p.KW, func(lo, hi int) {
+		var padded []float32
+		if scratch > 0 {
+			padded = getFloatsZero(max(poolMin, scratch))
+			defer putFloats(padded)
+		}
 		for c := lo; c < hi; c++ {
 			xc := x[c*p.H*p.W : (c+1)*p.H*p.W]
 			wc := w[c*p.KH*p.KW : (c+1)*p.KH*p.KW]
 			oc := out[c*spatial : (c+1)*spatial]
+			if padded != nil && depthTile(p, xc, wc, oc, padded) {
+				if chanEpi != nil {
+					chanEpi(c, oc)
+				}
+				continue
+			}
 			clear(oc)
 			for kx := 0; kx < p.KW; kx++ {
 				off := kx*p.dw - p.pl
@@ -796,4 +832,91 @@ func opResize(n *node, in []*Tensor) ([]*Tensor, error) {
 		return nil, fmt.Errorf("resize: mode %q not supported", mode)
 	}
 	return []*Tensor{out}, nil
+}
+
+func canPanel(p convParams) bool {
+	return p.sw == 1 && p.OW >= panelW && p.M/p.group >= 4 && p.Cg*p.KH*p.KW > 0 && SIMD() != "generic"
+}
+
+// convPanels lowers each 16-pixel strip directly into the kernel's B
+// layout. The destination stride is the full image, avoiding a copy out.
+func convPanels(p convParams, x, w, out []float32, par bool, epi rowEpi) {
+	m, k, spatial := p.M/p.group, p.Cg*p.KH*p.KW, p.OH*p.OW
+	pfor(par, p.OH, m*k*p.OW/4, func(lo, hi int) {
+		buf := getFloats(k * panelW)
+		defer putFloats(buf)
+		for y := lo; y < hi; y++ {
+			// Overlap the last panel within this row. The epilogue runs
+			// only once, after all overlapping stores have finished.
+			for start := 0; start < p.OW; start += panelW {
+				j := min(start, p.OW-panelW)
+				at := 0
+				for c := 0; c < p.Cg; c++ {
+					for ky := 0; ky < p.KH; ky++ {
+						iy := y*p.sh - p.pt + ky*p.dh
+						if iy < 0 || iy >= p.H {
+							clear(buf[at : at+p.KW*panelW])
+							at += p.KW * panelW
+							continue
+						}
+						row := x[(c*p.H+iy)*p.W:][:p.W]
+						for kx := 0; kx < p.KW; kx++ {
+							ix := j - p.pl + kx*p.dw
+							dst := buf[at : at+panelW]
+							if ix >= 0 && ix+panelW <= p.W {
+								copy(dst, row[ix:ix+panelW])
+							} else {
+								clear(dst)
+								l, r := max(ix, 0), min(ix+panelW, p.W)
+								if l < r {
+									copy(dst[l-ix:], row[l:r])
+								}
+							}
+							at += panelW
+						}
+					}
+				}
+				storePanel(m, k, w, buf, out[y*p.OW+j:], spatial)
+			}
+			if epi != nil {
+				for i := 0; i < m; i++ {
+					epi(i, y*p.OW, out[i*spatial+y*p.OW:][:p.OW])
+				}
+			}
+		}
+	})
+}
+
+// Short one-dimensional convolutions have too few positions to fill a
+// SIMD panel. Vectorize over output channels instead of spatial positions.
+func convShort(p convParams, x, weights, out []float32, epi func(int, []float32)) {
+	k := p.C * p.KW
+	patch := getFloats(p.OW * k)
+	defer putFloats(patch)
+	for j := 0; j < p.OW; j++ {
+		row := patch[j*k:][:k]
+		for c := 0; c < p.C; c++ {
+			for r := 0; r < p.KW; r++ {
+				pos := j*p.sw - p.pl + r*p.dw
+				v := float32(0)
+				if pos >= 0 && pos < p.W {
+					v = x[c*p.W+pos]
+				}
+				row[c*p.KW+r] = v
+			}
+		}
+	}
+	var tile [panelW * panelW]float32
+	for i := 0; i < p.M; i += panelW {
+		storePanel(p.OW, k, patch, weights[i*k:], tile[:], panelW)
+		for m := 0; m < min(panelW, p.M-i); m++ {
+			dst := out[(i+m)*p.OW:][:p.OW]
+			for j := range dst {
+				dst[j] = tile[j*panelW+m]
+			}
+			if epi != nil {
+				epi(i+m, dst)
+			}
+		}
+	}
 }

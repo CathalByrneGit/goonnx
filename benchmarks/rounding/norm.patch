@@ -1,0 +1,19 @@
+--- a/ops_math.go
++++ b/ops_math.go
+@@ -450,8 +450,2 @@
+-			start := 0
+-			if bias != nil {
+-				start = vectorNorm(dst, src, scale.F, bias.F, mean, inv)
+-			}
+-			for i := start; i < len(src); i++ {
+-				a := src[i]
+-				y := float32((float64(a) - mean) * inv)
+-				y *= scale.F[i%len(scale.F)]
++			for i, a := range src {
++				y := (float64(a) - mean) * inv * float64(scale.F[i%len(scale.F)])
+@@ -459 +453 @@
+-					y += bias.F[i%len(bias.F)]
++					y += float64(bias.F[i%len(bias.F)])
+@@ -461 +455 @@
+-				dst[i] = y
++				dst[i] = float32(y)
