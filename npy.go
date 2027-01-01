@@ -87,8 +87,10 @@ func DecodeNpy(r io.Reader) (*Tensor, error) {
 	if size == 0 {
 		return nil, fmt.Errorf("npy: unsupported dtype %s", descr[1])
 	}
-	data := make([]byte, n*size)
-	if _, err := io.ReadFull(r, data); err != nil {
+	// Read what is there, up to what the header claims: a damaged header
+	// cannot make the reader allocate more than the file holds.
+	data, err := io.ReadAll(io.LimitReader(r, int64(n)*int64(size)))
+	if err != nil || len(data) != n*size {
 		return nil, fmt.Errorf("npy: data cut off (expected %d bytes for shape %v)", n*size, shape)
 	}
 	switch descr[1] {

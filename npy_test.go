@@ -2,6 +2,7 @@ package goonnx
 
 import (
 	"bytes"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -68,5 +69,27 @@ func TestNpyCutOff(t *testing.T) {
 	big.WriteString(h)
 	if _, err := DecodeNpy(&big); err == nil {
 		t.Fatal("a huge declared shape was accepted")
+	}
+}
+
+// A header may claim more data than the file holds. The reader must not
+// allocate what the header claims before the data is there.
+func TestNpyClaimsMoreThanItHolds(t *testing.T) {
+	h := "{'descr': '<f8', 'fortran_order': False, 'shape': (1073741824,), }"
+	var b bytes.Buffer
+	b.WriteString("\x93NUMPY\x01\x00")
+	b.Write([]byte{byte(len(h)), 0})
+	b.WriteString(h)
+	b.Write(make([]byte, 64))
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err := DecodeNpy(&b)
+	runtime.ReadMemStats(&after)
+	if err == nil {
+		t.Fatal("a file holding 64 of 8 GiB claimed bytes was accepted")
+	}
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 64<<20 {
+		t.Fatalf("reading it allocated %d MB", grew>>20)
 	}
 }
