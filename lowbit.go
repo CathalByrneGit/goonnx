@@ -47,6 +47,10 @@ func runNBits[T byte | int64](n *node, in []*Tensor, k, cols, block int, weights
 	}
 	shape := append(append([]int(nil), x.Shape[:len(x.Shape)-1]...), cols)
 	y := newFloatRaw(shape...)
+	if bw, ok := any(weights).([]byte); ok && n.strategy != "lut" && block%2 == 0 && (zp == nil || zp.DType == Int64) {
+		nbitsBlocks(y.F, x.F, bw, sc.F, zp, bias, k, cols, block, blocks, zbytes)
+		return []*Tensor{y}, nil
+	}
 	parallelFor(len(x.F)/k, k*cols, func(lo, hi int) {
 		var lut []float32
 		if n.strategy == "lut" {
@@ -123,4 +127,90 @@ func lookupDot[T byte | int64](lut []float32, data []T, k int, z float32) float3
 		dot += v - z*t[15]
 	}
 	return dot
+}
+
+// nibblePairs holds the two 4-bit values of every byte, low nibble first.
+var nibblePairs = func() (t [256][2]float32) {
+	for b := range t {
+		t[b] = [2]float32{float32(b & 15), float32(b >> 4)}
+	}
+	return
+}()
+
+// nbitsBlocks is the packed-byte path. Weights are read straight from a
+// table of nibble values, and the zero point is applied once per block as
+// zero point × the block's activation sum, which is shared by every column.
+// Results can differ from the portable loop in the last bits.
+func nbitsBlocks(y, x []float32, weights []byte, scales []float32, zp, bias *Tensor, k, cols, block, blocks, zbytes int) {
+	rows := len(x) / k
+	asum := make([]float32, rows*blocks)
+	for i := 0; i < rows; i++ {
+		for b := 0; b < blocks; b++ {
+			var t float32
+			for _, v := range x[i*k+b*block : i*k+min((b+1)*block, k)] {
+				t += v
+			}
+			asum[i*blocks+b] = t
+		}
+	}
+	parallelFor(cols, rows*k*2, func(lo, hi int) {
+		for j := lo; j < hi; j++ {
+			for i := 0; i < rows; i++ {
+				a := x[i*k:][:k]
+				var sum float32
+				for b := 0; b < blocks; b++ {
+					at := j*blocks + b
+					z := float32(8)
+					if zp != nil {
+						z = float32(nibble(zp.I[j*zbytes:], b))
+					}
+					width := min(block, k-b*block)
+					sum += (nibbleDot(a[b*block:][:width], weights[at*(block/2):][:(width+1)/2]) - z*asum[i*blocks+b]) * scales[at]
+				}
+				if bias != nil {
+					sum += bias.F[j]
+				}
+				y[i*cols+j] = sum
+			}
+		}
+	})
+}
+
+// nibbleDot is the dot product of a with the 4-bit values packed in w.
+func nibbleDot(a []float32, w []byte) float32 {
+	var s0, s1, s2, s3 float32
+	l := 0
+	for ; l+2 <= len(w) && 2*l+4 <= len(a); l += 2 {
+		p, q := &nibblePairs[w[l]], &nibblePairs[w[l+1]]
+		r := a[2*l : 2*l+4 : 2*l+4]
+		s0 += r[0] * p[0]
+		s1 += r[1] * p[1]
+		s2 += r[2] * q[0]
+		s3 += r[3] * q[1]
+	}
+	for ; 2*l < len(a); l++ {
+		p := &nibblePairs[w[l]]
+		s0 += a[2*l] * p[0]
+		if 2*l+1 < len(a) {
+			s1 += a[2*l+1] * p[1]
+		}
+	}
+	return (s0 + s1) + (s2 + s3)
+}
+
+// dot4 is a dot product with four independent running sums.
+func dot4(a, b []float32) float32 {
+	b = b[:len(a)]
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+4 <= len(a); i += 4 {
+		s0 += a[i] * b[i]
+		s1 += a[i+1] * b[i+1]
+		s2 += a[i+2] * b[i+2]
+		s3 += a[i+3] * b[i+3]
+	}
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return (s0 + s1) + (s2 + s3)
 }

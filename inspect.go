@@ -58,11 +58,11 @@ func Inspect(b []byte) (*ModelInfo, error) {
 	unsup := map[string]bool{}
 	for _, n := range g.Nodes {
 		key := n.OpType
-		if n.Domain != "" {
+		if n.Domain != "" && n.Domain != "ai.onnx" {
 			key = n.Domain + "::" + n.OpType
 		}
 		mi.OpCounts[key]++
-		if _, ok := registry[n.OpType]; !ok || n.Domain != "" {
+		if _, ok := registry[key]; !ok {
 			unsup[key] = true
 		}
 		if n.OpType == "Constant" {

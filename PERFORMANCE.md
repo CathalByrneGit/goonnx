@@ -33,4 +33,4 @@ To exercise the repository reference test, set `OCRKIT_MODEL_rec` and `OCRKIT_MO
 
 ## WebAssembly
 
-The [WebAssembly SIMD kernel notes](benchmarks/WASM.md) cover speed and accuracy in WebAssembly, with and without `GOEXPERIMENT=simd`.
+The [WebAssembly SIMD kernel notes](benchmarks/WASM.md) cover speed and accuracy in WebAssembly, with and without `GOEXPERIMENT=simd`. The [SmolLM2 chat notes](benchmarks/smol/Q4CHAT.md) give the chat model's speed, natively and in the browser, on one thread.

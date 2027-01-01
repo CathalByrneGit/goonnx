@@ -11,7 +11,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"syscall/js"
+	"time"
 
 	onnx "github.com/CathalByrneGit/goonnx"
 	"github.com/CathalByrneGit/goonnx/demo/session"
@@ -20,6 +22,9 @@ import (
 var (
 	s  = session.New()
 	mu sync.Mutex // one request at a time
+	// cancel is set by goonnxCancel, which the worker calls outside the
+	// request queue when the visitor presses Stop.
+	cancel atomic.Bool
 )
 
 func main() {
@@ -30,6 +35,10 @@ func main() {
 		id, op, args := a[0].Int(), a[1].String(), a[2]
 		// A js.FuncOf callback must return at once; the work runs in a goroutine.
 		go handle(id, op, args)
+		return nil
+	}))
+	js.Global().Set("goonnxCancel", js.FuncOf(func(js.Value, []js.Value) any {
+		cancel.Store(true)
 		return nil
 	}))
 	reply(map[string]any{"type": "ready", "version": onnx.Version, "kernel": onnx.SIMD()})
@@ -43,7 +52,7 @@ func reply(msg map[string]any) {
 func handle(id int, op string, args js.Value) {
 	mu.Lock()
 	defer mu.Unlock()
-	value, err := run(op, args)
+	value, err := run(id, op, args)
 	if err != nil {
 		reply(map[string]any{"type": "error", "id": id, "message": err.Error()})
 		return
@@ -53,8 +62,24 @@ func handle(id int, op string, args js.Value) {
 
 // run performs one request. Results are plain JS values: JSON text parsed
 // by the worker, or a Uint8Array for bytes.
-func run(op string, args js.Value) (any, error) {
+func run(id int, op string, args js.Value) (any, error) {
 	switch op {
+	case "loadChat":
+		return nil, s.LoadChat(bytesOf(args.Get("model")), bytesOf(args.Get("tokenizer")))
+	case "chat":
+		cancel.Store(false)
+		st, err := s.Chat(args.Get("prompt").String(),
+			func(piece string) { reply(map[string]any{"type": "piece", "id": id, "piece": piece}) },
+			func() bool {
+				// Sleeping hands control back to the worker's event loop, so a
+				// Stop message can be delivered between tokens.
+				time.Sleep(time.Millisecond)
+				return cancel.Load()
+			})
+		if err != nil {
+			return nil, err
+		}
+		return asJSON(st)
 	case "loadDigit":
 		return nil, s.LoadDigit(bytesOf(args.Get("model")))
 	case "digit":

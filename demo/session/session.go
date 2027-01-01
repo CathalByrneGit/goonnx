@@ -17,6 +17,7 @@ type Session struct {
 	digit *onnx.Model
 	text  *textModel
 	own   *onnx.Model
+	chat  *chatModel
 	// ownInfo describes the visitor's model, supported or not.
 	ownInfo *onnx.ModelInfo
 	// outputs are the last run's results, kept for download.

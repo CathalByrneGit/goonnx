@@ -3,8 +3,10 @@
 // The page downloads the program once and sends it to each worker it starts.
 //
 // page -> worker  {type:"start", program} first, then {id, op, args}
+//                 {type:"cancel"} stops a chat reply between tokens
 // worker -> page  {type:"ready", version, kernel}
 //                 {type:"progress", what, loaded, total}
+//                 {type:"piece", id, piece}     (chat text, before the result)
 //                 {type:"result", id, value} | {type:"error", id, message}
 //                 {type:"stopped", message}
 "use strict";
@@ -68,6 +70,10 @@ self.goonnxReply = (msg) => {
     return;
   }
   if (!busy || msg.id !== busy.id) return;
+  if (msg.type === "piece") {
+    post(msg);
+    return;
+  }
   busy = null;
   const transfer = msg.value instanceof Uint8Array ? [msg.value.buffer] : [];
   post(msg, transfer);
@@ -84,6 +90,11 @@ async function next() {
       const model = await fetchBytes(args.url, op === "loadText" ? "text model" : "digit model");
       if (stopped) return;
       self.goonnxRequest(id, op, { model });
+    } else if (op === "loadChat" && args && args.url) {
+      const model = await fetchBytes(args.url, "chat model");
+      const tokenizer = await fetchBytes(args.tokenizerUrl, "chat tokenizer");
+      if (stopped) return;
+      self.goonnxRequest(id, op, { model, tokenizer });
     } else {
       self.goonnxRequest(id, op, args || {});
     }
@@ -98,6 +109,10 @@ async function next() {
 
 self.onmessage = (e) => {
   const r = e.data;
+  if (r && r.type === "cancel") {
+    if (goReady && self.goonnxCancel) self.goonnxCancel();
+    return;
+  }
   if (r && r.type === "start") {
     start(r.program).catch((err) => stop(`The demo could not start: ${(err && err.message) || err}`));
     return;
