@@ -98,3 +98,20 @@ After exporting the fixture, run the Go command first. It writes both output arr
 go run ./tools/decoder -smol -dump-logits /tmp/smol
 OPENBLAS_NUM_THREADS=1 python3 tools/smol_fp64.py /tmp/smol.safe /tmp/smol /tmp/smol-report
 ```
+
+## BF16 retained-cache pilot
+
+This test-only Phase 8 experiment packs all 60 present tensors to BF16 between calls, rounding to nearest with ties to even. It expands each past tensor to FP32 before calling the unchanged graph. The reference keeps FP32 throughout. The test replays identical ORT token IDs, alternating execution order each step. Timing includes conversion, feed construction, model execution and output storage. It excludes logit comparison.
+
+[Raw measurements](bf16.csv) cover the original and additional seeded prompts from the [accumulation study](ACCUMULATION.md). The four initial prefill calls used empty past and agreed exactly. Across the 28 subsequent predictions, BF16 preserved all greedy choices. Median probability total variation distance was 0.00195 with a maximum of 0.00397. However, 1,142,267 of 1,376,256 logits exceeded the FP32 comparison threshold. Greedy agreement alone does not establish quality for longer sequences or sampling.
+
+Retained cache payload per token fell from 46,080 to 23,040 bytes. At 71 positions this is 3,271,680 versus 1,635,840 bytes. These counts exclude allocator overhead, temporary FP32 tensors and weights. Peak memory was not measured. The median of paired BF16 / FP32 decode times was 1.056 on this shared host. Keep this conversion path test-only. A follow-up should read BF16 directly during attention and measure peak memory and quality on longer streams.
+
+Run from the repository root after exporting the SmolLM2 fixture. The second fixture uses the same seed as the accumulation study.
+
+```sh
+PYTHONPATH=tools python3 -c 'from pathlib import Path; from smol_accum import fixtures; fixtures(Path("/tmp/smol"), Path("/tmp/smol-held"))'
+for folder in /tmp/smol /tmp/smol-held; do
+  GOONNX_BF16_STUDY="$folder" go test -cpu 1 -count=1 -run TestBF16CacheStudy -v ./tools/decoder
+done
+```

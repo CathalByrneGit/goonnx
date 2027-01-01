@@ -8,7 +8,7 @@ This is a proposal for a small team, with elapsed time counted from approval. Ti
 
 ## Current position
 
-Phases 1–5 have working implementations and regression coverage. Phase 6 has 18 passing network comparisons, with dedicated-host reproducibility, malformed inputs and hardware coverage still open. Phase 7 is active. The mixed-precision MiniLM result clears the 25% memory target on one fixture. We still need a 15% warm median improvement in two families and at most a 5% p95 regression in every family on the frozen baseline. Phases 8–10 remain conditional.
+Phases 1–5 have working implementations and regression coverage. Phase 6 has 18 passing network comparisons, with dedicated-host reproducibility, malformed inputs and hardware coverage still open. Phase 7 is active. The mixed-precision MiniLM result clears the 25% memory target on one fixture. The [single-host comparison](benchmarks/phase7/README.md) cleared the 15% warm median target for vision and speech in a preliminary run. Two performance requirements still need validation across hardware and days, including the 5% p95 limit in every family. The longer MiniLM check measured +8.4% p95. Investigate MatMul and the exported GELU sequence before repeating the full comparison. Phases 8–10 remain conditional.
 
 ## How to decide
 
@@ -65,7 +65,7 @@ The [external weight loader](benchmarks/external/README.md) now reads only each 
 
 ## Phase 8 — Select kernels with evidence (months 3–6)
 
-Benchmark grouped-query attention and lower-precision cache storage separately. Validate incremental logits against full prefixes, including mixed prefill lengths and window boundaries.
+The [BF16 cache pilot](benchmarks/smol/README.md#bf16-retained-cache-pilot) halved retained payload but incurred conversion costs and substantial logit drift. Keep it test-only. Benchmark grouped-query attention and lower-precision cache storage separately. Validate incremental logits against full prefixes, including mixed prefill lengths and window boundaries.
 
 **Measure cache reuse.** [Communication-avoiding GEMM](https://arxiv.org/abs/2601.16294). The [first blocked traversal experiment](benchmarks/cache/README.md) produced mixed results. Keep the existing heuristic. The [isolated schedules](benchmarks/cache/README.md#isolating-dynamic-and-prepacked-traversal) showed no repeatable OCR gain on the shared host. Require dedicated-host replication before adding shape rules or trying a space-filling curve. Large multicore BF16 results need separate validation for single-worker FP32.
 
