@@ -131,6 +131,33 @@ def gqa():
         save(name, model([n], ins, [out("o"), out("presk"), out("presv")]), feeds)
 
 
+@case
+def gqa_rotary():
+    nq, nkv, h = 8, 4, 16
+    cos, sin = rope_caches(32, 8)
+    for name, S, P in [("gqa_rotary_prefill", 6, 0), ("gqa_rotary_decode", 1, 5)]:
+        q, k, v = f32(1, S, nq * h), f32(1, S, nkv * h), f32(1, S, nkv * h)
+        pk, pv = f32(1, nkv, P, h), f32(1, nkv, P, h)
+        feeds = {"q": q, "k": k, "v": v, "pk": pk, "pv": pv, "seqlens": np.array([P + S - 1], np.int32),
+                 "total": np.array(P + S, np.int32), "cos": cos, "sin": sin}
+        names = ["q", "k", "v", "pk", "pv", "seqlens", "total", "cos", "sin"]
+        n = helper.make_node("GroupQueryAttention", names, ["o", "presk", "presv"], domain="com.microsoft",
+                             num_heads=nq, kv_num_heads=nkv, do_rotary=1, rotary_interleaved=0, scale=0.088)
+        save(name, model([n], [vi(nm, feeds[nm]) for nm in names], [out("o"), out("presk"), out("presv")]), feeds)
+
+
+@case
+def mha():
+    nh, h, S, L = 8, 16, 3, 7
+    for name, kshape, scale in [("mha_cross_bnsh", (1, nh, L, h), 0.088), ("mha_cross_3d", (1, L, nh * h), None)]:
+        feeds = {"q": f32(1, S, nh * h), "k": f32(*kshape), "v": f32(*kshape)}
+        attrs = {"num_heads": nh}
+        if scale is not None:
+            attrs["scale"] = scale
+        n = helper.make_node("MultiHeadAttention", ["q", "k", "v"], ["o"], domain="com.microsoft", **attrs)
+        save(name, model([n], [vi(nm, feeds[nm]) for nm in ["q", "k", "v"]], [out("o")]), feeds)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     inspect_fixture()

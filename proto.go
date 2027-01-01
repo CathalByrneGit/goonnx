@@ -550,7 +550,14 @@ func parseTensor(b []byte) (*tensorProto, error) {
 
 // readExternal reads only this initializer's bytes. Many initializers
 // can share one large file, including when length is omitted.
-func (tp *tensorProto) readExternal(baseDir string, size int) ([]byte, error) {
+// extSource is where external tensor data lives: files in a directory, or
+// in-memory file contents by location.
+type extSource struct {
+	dir string
+	mem map[string][]byte
+}
+
+func (tp *tensorProto) readExternal(src extSource, size int) ([]byte, error) {
 	var width int
 	switch tp.DataType {
 	case dtBool, dtInt8, dtUint8:
@@ -582,7 +589,18 @@ func (tp *tensorProto) readExternal(baseDir string, size int) ([]byte, error) {
 			}
 		}
 	}
-	f, err := os.OpenInRoot(baseDir, tp.External["location"])
+	if src.mem != nil {
+		b, ok := src.mem[tp.External["location"]]
+		if !ok {
+			return nil, fmt.Errorf("external data %q not provided", tp.External["location"])
+		}
+		available := int64(len(b)) - offset
+		if offset > int64(len(b)) || need > available || length > available || (length != 0 && length < need) {
+			return nil, errors.New("invalid external tensor range")
+		}
+		return b[offset : offset+need : offset+need], nil
+	}
+	f, err := os.OpenInRoot(src.dir, tp.External["location"])
 	if err != nil {
 		return nil, err
 	}
@@ -613,9 +631,9 @@ func (tp *tensorProto) dimensions() ([]int, int, error) {
 	return shape, size, nil
 }
 
-// toTensor converts a TensorProto into a runtime Tensor. baseDir is used to
-// resolve external data files.
-func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
+// toTensor converts a TensorProto into a runtime Tensor, reading external
+// data from src.
+func (tp *tensorProto) toTensor(src extSource) (*Tensor, error) {
 	shape, size, err := tp.dimensions()
 	if err != nil {
 		return nil, err
@@ -623,7 +641,7 @@ func (tp *tensorProto) toTensor(baseDir string) (*Tensor, error) {
 	raw := tp.RawData
 	if tp.DataLoc == 1 {
 		var err error
-		raw, err = tp.readExternal(baseDir, size)
+		raw, err = tp.readExternal(src, size)
 		if err != nil {
 			return nil, fmt.Errorf("onnx: tensor %q: %w", tp.Name, err)
 		}

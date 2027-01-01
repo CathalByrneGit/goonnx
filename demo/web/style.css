@@ -272,7 +272,7 @@ dd { margin: 0 0 0.4rem; color: var(--muted); overflow-wrap: anywhere; }
 .run-row { margin-top: 0.6rem; }
 
 .note { margin: 0 0 0.5rem; color: var(--muted); font-size: 0.9rem; max-width: 60ch; }
-#chat-message:empty { display: none; }
+#chat-message:empty, #speech-message:empty { display: none; }
 .field-label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 0.3rem; }
 textarea {
   font: inherit;
@@ -290,6 +290,24 @@ textarea {
 .chat-you { margin: 0 0 0.5rem; padding-left: 0.6rem; border-left: 2px solid var(--rule); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-reply { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
 .chat-reply.thinking::after { content: "…"; color: var(--muted); }
+.clip-line { display: flex; align-items: center; gap: 0.6rem; margin: 0.6rem 0; font-size: 0.9rem; color: var(--muted); min-height: 1.5em; }
+.clip-line meter { width: 8rem; }
+.speech-options { display: flex; flex-wrap: wrap; gap: 0.8rem 2rem; align-items: flex-start; }
+.speech-options select {
+  font: inherit; font-size: 0.95rem;
+  padding: 0.3rem 0.4rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.speech-options fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.speech-options legend { padding: 0; }
+.speech-options input[type="radio"] { margin: 0 0.4rem 0 0; }
+.speech-options fieldset label { display: block; font-size: 0.95rem; margin: 0.15rem 0; }
+.transcript { max-width: 40rem; margin: 0.8rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+.transcript:empty:not(.thinking) { display: none; }
+.transcript.thinking::after { content: "…"; color: var(--muted); }
 .stats { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); min-height: 1.2em; }
 
 .table-scroll { overflow-x: auto; }

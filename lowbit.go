@@ -1,6 +1,9 @@
 package goonnx
 
-import "fmt"
+import (
+	"fmt"
+	"sync/atomic"
+)
 
 func init() { reg("com.microsoft::MatMulNBits", matmulNBits) }
 
@@ -48,7 +51,11 @@ func runNBits[T byte | int64](n *node, in []*Tensor, k, cols, block int, weights
 	shape := append(append([]int(nil), x.Shape[:len(x.Shape)-1]...), cols)
 	y := newFloatRaw(shape...)
 	if bw, ok := any(weights).([]byte); ok && n.strategy != "lut" && block%2 == 0 && (zp == nil || zp.DType == Int64) {
-		nbitsBlocks(y.F, x.F, bw, sc.F, zp, bias, k, cols, block, blocks, zbytes)
+		if len(x.F)/k >= 8 {
+			nbitsGEMM(y.F, x.F, bw, sc.F, zp, bias, k, cols, block, blocks, zbytes)
+		} else {
+			nbitsBlocks(y.F, x.F, bw, sc.F, zp, bias, k, cols, block, blocks, zbytes)
+		}
 		return []*Tensor{y}, nil
 	}
 	parallelFor(len(x.F)/k, k*cols, func(lo, hi int) {
@@ -213,4 +220,74 @@ func dot4(a, b []float32) float32 {
 		s0 += a[i] * b[i]
 	}
 	return (s0 + s1) + (s2 + s3)
+}
+
+// nbitsGEMMCalls counts uses of the many-row path, for tests.
+var nbitsGEMMCalls atomic.Int64
+
+// nbitsGEMM serves many rows at once (a speech encoder sends a whole clip):
+// unpack the weights once into a [k x cols] FP32 buffer, then use the SIMD
+// GEMM. The buffer is pooled and lives only for this call.
+func nbitsGEMM(y, x []float32, weights []byte, scales []float32, zp, bias *Tensor, k, cols, block, blocks, zbytes int) {
+	nbitsGEMMCalls.Add(1)
+	rows := len(x) / k
+	// Work through K in panels so the unpacked weights stay in cache
+	// between unpacking and the GEMM reading them.
+	panel := max(block, 256/block*block)
+	w := getFloats(panel * cols)
+	xp := getFloats(rows * panel)
+	defer putFloats(w)
+	defer putFloats(xp)
+	const tile = 64
+	for k0 := 0; k0 < k; k0 += panel {
+		kn := min(panel, k-k0)
+		b0, b1 := k0/block, (k0+kn+block-1)/block
+		// Decode a tile of columns for one block into a small buffer, then
+		// write it out row by row so the stores to w stay contiguous.
+		parallelFor((cols+tile-1)/tile, kn*tile, func(lo, hi int) {
+			var buf [tile * 64]float32
+			tmp := buf[:]
+			if block > 64 {
+				tmp = make([]float32, tile*block)
+			}
+			for t := lo; t < hi; t++ {
+				j0, j1 := t*tile, min((t+1)*tile, cols)
+				for b := b0; b < b1; b++ {
+					n := min(block, k-b*block)
+					for j := j0; j < j1; j++ {
+						at := j*blocks + b
+						z := float32(8)
+						if zp != nil {
+							z = float32(nibble(zp.I[j*zbytes:], b))
+						}
+						var lut [16]float32
+						for q := range lut {
+							lut[q] = (float32(q) - z) * scales[at]
+						}
+						row := tmp[(j-j0)*block:][:block]
+						for l, v := range weights[at*(block/2):][:block/2] {
+							row[2*l], row[2*l+1] = lut[v&15], lut[v>>4]
+						}
+					}
+					for l := 0; l < n; l++ {
+						out := w[(b*block+l-k0)*cols+j0:][:j1-j0]
+						for jj := range out {
+							out[jj] = tmp[jj*block+l]
+						}
+					}
+				}
+			}
+		})
+		for i := 0; i < rows; i++ {
+			copy(xp[i*kn:][:kn], x[i*k+k0:][:kn])
+		}
+		gemm(rows, cols, kn, xp[:rows*kn], w[:kn*cols], y, k0 > 0, true)
+	}
+	if bias != nil {
+		for i := 0; i < len(y); i += cols {
+			for j, v := range bias.F {
+				y[i+j] += v
+			}
+		}
+	}
 }

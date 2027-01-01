@@ -12,7 +12,7 @@ type branch struct {
 }
 
 // buildIf builds an If node and its branches.
-func (m *Model) buildIf(np *nodeProto, dir string) (*node, []string, error) {
+func (m *Model) buildIf(np *nodeProto, dir extSource) (*node, []string, error) {
 	var branches [2]branch
 	var missing, captured []string
 	seen := map[string]bool{}

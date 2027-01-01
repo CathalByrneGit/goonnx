@@ -1,8 +1,9 @@
 // A static server for the built demo (bin/site), served under /goonnx/ as
-// on GitHub Pages. Usage: node serve.js [port] [site dir] [smol dir]
+// on GitHub Pages. Usage: node serve.js [port] [site dir] [smol dir] [transcribe dir]
 //
 // With a smol dir, /smol/ serves the chat model files that
-// demo/models/fetch.sh saved. The tests redirect the page's Hugging Face
+// demo/models/fetch.sh saved, and with a transcribe dir, /transcribe/ serves
+// the speech model files. The tests redirect the page's Hugging Face
 // downloads there, so, as after Hugging Face's own redirect to its CDN, the
 // responses allow any origin.
 "use strict";
@@ -13,19 +14,21 @@ const path = require("path");
 const port = Number(process.argv[2] || 8123);
 const root = path.resolve(process.argv[3] || path.join(__dirname, "../../bin/site"));
 const smolDir = process.argv[4] ? path.resolve(process.argv[4]) : "";
+const transcribeDir = process.argv[5] ? path.resolve(process.argv[5]) : "";
 const types = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
   ".png": "image/png", ".jpg": "image/jpeg", ".onnx": "application/octet-stream",
   ".bin": "application/octet-stream", ".md": "text/markdown; charset=utf-8", ".svg": "image/svg+xml",
 };
 
-function serveSmol(name, res) {
+// serveModel streams one of the named files from dir.
+function serveModel(dir, names, name, res) {
   const cors = { "Access-Control-Allow-Origin": "*" };
-  if (name !== "model_q4f16.onnx" && name !== "tokenizer.json") {
+  if (!names.includes(name)) {
     res.writeHead(404, cors);
     return res.end("not found");
   }
-  const file = path.join(smolDir, name);
+  const file = path.join(dir, name);
   fs.stat(file, (err, st) => {
     if (err) {
       res.writeHead(404, cors);
@@ -39,7 +42,11 @@ function serveSmol(name, res) {
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (smolDir && url.pathname.startsWith("/smol/")) {
-    return serveSmol(url.pathname.slice("/smol/".length), res);
+    return serveModel(smolDir, ["model_q4f16.onnx", "tokenizer.json"], url.pathname.slice("/smol/".length), res);
+  }
+  if (transcribeDir && url.pathname.startsWith("/transcribe/")) {
+    const names = ["encoder.onnx", "encoder.onnx.data", "decoder.onnx", "decoder.onnx.data", "tokenizer.json"];
+    return serveModel(transcribeDir, names, url.pathname.slice("/transcribe/".length), res);
   }
   if (!url.pathname.startsWith("/goonnx/")) {
     res.writeHead(302, { Location: "/goonnx/" });

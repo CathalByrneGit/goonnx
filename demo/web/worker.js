@@ -3,10 +3,10 @@
 // The page downloads the program once and sends it to each worker it starts.
 //
 // page -> worker  {type:"start", program} first, then {id, op, args}
-//                 {type:"cancel"} stops a chat reply between tokens
+//                 {type:"cancel"} stops a chat reply or transcript between tokens
 // worker -> page  {type:"ready", version, kernel}
 //                 {type:"progress", what, loaded, total}
-//                 {type:"piece", id, piece}     (chat text, before the result)
+//                 {type:"piece", id, piece}     (chat or transcript text, before the result)
 //                 {type:"result", id, value} | {type:"error", id, message}
 //                 {type:"stopped", message}
 "use strict";
@@ -95,6 +95,20 @@ async function next() {
       const tokenizer = await fetchBytes(args.tokenizerUrl, "chat tokenizer");
       if (stopped) return;
       self.goonnxRequest(id, op, { model, tokenizer });
+    } else if (op === "loadTranscribe" && args && args.urls) {
+      // The encoder's weights are most of the download; the rest are small.
+      const u = args.urls;
+      const encoderData = await fetchBytes(u.encoderData, "speech model");
+      const files = { encoderData };
+      for (const [key, url] of [["encoder", u.encoder], ["decoder", u.decoder], ["decoderData", u.decoderData], ["tokenizer", u.tokenizer]]) {
+        files[key] = await fetchBytes(url, "speech files");
+        if (stopped) return;
+      }
+      if (stopped) return;
+      self.goonnxRequest(id, op, files);
+    } else if (op === "transcribe" && args && args.pcm) {
+      const pcm = args.pcm;
+      self.goonnxRequest(id, op, { pcm: new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength), language: args.language || "", mode: args.mode || "verbatim" });
     } else {
       self.goonnxRequest(id, op, args || {});
     }

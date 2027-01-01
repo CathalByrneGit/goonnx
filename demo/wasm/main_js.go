@@ -8,8 +8,10 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sync"
 	"sync/atomic"
 	"syscall/js"
@@ -73,6 +75,21 @@ func run(id int, op string, args js.Value) (any, error) {
 			func() bool {
 				// Sleeping hands control back to the worker's event loop, so a
 				// Stop message can be delivered between tokens.
+				time.Sleep(time.Millisecond)
+				return cancel.Load()
+			})
+		if err != nil {
+			return nil, err
+		}
+		return asJSON(st)
+	case "loadTranscribe":
+		return nil, s.LoadTranscribe(bytesOf(args.Get("encoder")), bytesOf(args.Get("encoderData")),
+			bytesOf(args.Get("decoder")), bytesOf(args.Get("decoderData")), bytesOf(args.Get("tokenizer")))
+	case "transcribe":
+		cancel.Store(false)
+		st, err := s.Transcribe(floatsOf(args.Get("pcm")), args.Get("language").String(), args.Get("mode").String(),
+			func(piece string) { reply(map[string]any{"type": "piece", "id": id, "piece": piece}) },
+			func() bool {
 				time.Sleep(time.Millisecond)
 				return cancel.Load()
 			})
@@ -188,4 +205,14 @@ func specOf(v js.Value) session.InputSpec {
 	}
 	spec.Data = bytesOf(v.Get("data"))
 	return spec
+}
+
+// floatsOf reads little-endian float32 samples sent as a Uint8Array.
+func floatsOf(v js.Value) []float32 {
+	b := bytesOf(v)
+	f := make([]float32, len(b)/4)
+	for i := range f {
+		f[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return f
 }

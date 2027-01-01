@@ -5,9 +5,11 @@
 #
 #   text model: PP-OCRv3 recognition, from the rapidocr_onnxruntime wheel
 #   chat model: SmolLM2-135M-Instruct, 4-bit, and its tokenizer, from Hugging Face
+#   speech model: Cohere Transcribe 2 Nano, Earshot's 4-bit ONNX conversion,
+#     and Cohere's tokenizer, from Hugging Face
 #
-# The page itself downloads the chat model from Hugging Face; the copy here is
-# for the tests. "fetch.sh text" fetches only the text model, which is all
+# The page itself downloads the chat and speech models from Hugging Face; the
+# copies here are for the tests. "fetch.sh text" fetches only the text model, which is all
 # building the site needs.
 set -eu
 cd "$(dirname "$0")"
@@ -17,7 +19,7 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 
 have() { [ -f "$1" ] && [ "$(sha "$1")" = "$2" ]; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$out/smol"
+mkdir -p "$out/smol" "$out/transcribe"
 
 model=ch_PP-OCRv3_rec_infer.onnx
 model_sha=897a3ededb38fee0dae2c1ccee38241f37df202c9509e3abca02e9217c5ee615
@@ -51,4 +53,26 @@ for entry in \
 	[ "$(sha "$tmp/$2")" = "$3" ] || { echo "$2 SHA-256 does not match" >&2; exit 1; }
 	mv "$tmp/$2" "$out/smol/$2"
 	echo "saved $out/smol/$2"
+done
+
+# Cohere Transcribe 2 Nano: encoder and decoder with their external weights,
+# then the tokenizer from Cohere's own repository.
+earshot=https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4/resolve/9cc0018099d977756fb517f2f03c118a7661b661
+cohere=https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano/resolve/d99838e261282b5198596c33d7a106ca66230ff0
+for entry in \
+	"$earshot/encoder.onnx encoder.onnx 54c4b2730e5ab9d4aa07fe8fe5f2c12d6119be672cfe2fab8a3dab5e4caff162" \
+	"$earshot/encoder.onnx.data encoder.onnx.data e16816f27c11cfb0eb1f18ea5b74cf679a46cbea73710607368637e0b7ef63ff" \
+	"$earshot/decoder.onnx decoder.onnx f08f34ae80458cd74e5a5eae16947b8eeb0f3a569c5df50ce80955e72d35748e" \
+	"$earshot/decoder.onnx.data decoder.onnx.data 2de24f541f534126dbda64d8d4eb2aa6dac2bcd8f210143736a7383e36d5405e" \
+	"$cohere/tokenizer.json tokenizer.json e1d0e811976d86979b8d4320d26b52c626b45588b1d9bb39846613bdb054fee5"; do
+	set -- $entry
+	if have "$out/transcribe/$2" "$3"; then
+		echo "$out/transcribe/$2 is already here"
+		continue
+	fi
+	echo "downloading Cohere Transcribe $2 from Hugging Face"
+	curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$tmp/$2" "$1"
+	[ "$(sha "$tmp/$2")" = "$3" ] || { echo "$2 SHA-256 does not match" >&2; exit 1; }
+	mv "$tmp/$2" "$out/transcribe/$2"
+	echo "saved $out/transcribe/$2"
 done

@@ -18,6 +18,8 @@ type Session struct {
 	text  *textModel
 	own   *onnx.Model
 	chat  *chatModel
+	// speech is the speech-to-text model, once loaded.
+	speech *speechModel
 	// ownInfo describes the visitor's model, supported or not.
 	ownInfo *onnx.ModelInfo
 	// outputs are the last run's results, kept for download.
