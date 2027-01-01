@@ -77,7 +77,8 @@ def ort(feats, model_dir, tokenizer):
         feeds.update({n: v for n, v in cross.items() if n in names})
         feeds = {n: v for n, v in feeds.items() if n in names}
         res = dict(zip([o.name for o in dec.get_outputs()], dec.run(None, feeds)))
-        nxt = int(np.argmax(res["logits"][0, -1]))
+        lg = res["logits"]
+        nxt = int(np.argmax(lg.reshape(-1, lg.shape[-1])[-1]))
         for l in range(layers):
             past[f"past_k_{l}"], past[f"past_v_{l}"] = res[f"present_k_{l}"], res[f"present_v_{l}"]
         if nxt == EOS:
