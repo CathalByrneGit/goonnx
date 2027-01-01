@@ -1,7 +1,7 @@
 PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
 LDFLAGS := -s -w
 
-.PHONY: build test test-wasm dist $(PLATFORMS)
+.PHONY: build test test-wasm demo dist $(PLATFORMS)
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/goonnx ./cmd/goonnx
@@ -21,6 +21,23 @@ test-wasm:
 	$(WASM_RUN) bin/generic.test.wasm -test.v
 	$(WASM_ENV) go test -c -o bin/session.test.wasm ./demo/session
 	cd demo/session && $(WASM_RUN) ../../bin/session.test.wasm -test.v
+
+# The browser demo, as static files in bin/site. Run demo/models/fetch.sh first.
+SITE := bin/site
+TEXT_MODEL := demo/models/fetched/ch_PP-OCRv3_rec_infer.onnx
+
+demo:
+	@test -f $(TEXT_MODEL) || { echo "run demo/models/fetch.sh first" >&2; exit 1; }
+	mkdir -p $(SITE)/models
+	cp -R demo/web/. $(SITE)/
+	cp "$$(go env GOROOT)/lib/wasm/wasm_exec.js" $(SITE)/
+	$(WASM_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/goonnx-simd.wasm ./demo/wasm
+	GOOS=js GOARCH=wasm go build -trimpath -ldflags "$(LDFLAGS)" -o bin/goonnx.wasm ./demo/wasm
+	gzip -9 -n -c bin/goonnx-simd.wasm > $(SITE)/goonnx-simd.bin
+	gzip -9 -n -c bin/goonnx.wasm > $(SITE)/goonnx.bin
+	cp demo/models/mnist.onnx demo/models/LICENSES.md $(SITE)/models/
+	gzip -9 -n -c $(TEXT_MODEL) > $(SITE)/models/text.bin
+	@ls -l $(SITE)/*.bin $(SITE)/models/text.bin
 
 # Static binaries for every platform (no cgo anywhere).
 dist: $(PLATFORMS)
