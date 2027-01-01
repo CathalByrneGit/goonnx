@@ -468,6 +468,20 @@ test("Stop ends a transcript, and the next one finishes", async ({ page }) => {
   await expect(page.locator("#speech-text")).toContainText("gospel");
 });
 
+test("Stop pressed while the audio is being read says it will stop after that", async ({ page }) => {
+  test.setTimeout(300000);
+  await serveSpeech(page);
+  await open(page);
+  await loadSpeech(page);
+  await page.setInputFiles("#speech-file", speechWav);
+  await page.click("#speech-go");
+  await page.waitForTimeout(1500); // the encoder is reading the clip
+  await page.click("#speech-stop");
+  await expect(page.locator("#speech-stats")).toHaveText("Stopping once the audio has been read…");
+  await expect(page.locator("#speech-stats")).toContainText("Stopped.", { timeout: 120000 });
+  await expect(page.locator("#speech-text")).toHaveText("");
+});
+
 test("without a microphone, Record says so and files still work", async ({ page }) => {
   test.setTimeout(300000);
   await serveSpeech(page);

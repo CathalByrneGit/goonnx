@@ -1215,7 +1215,14 @@ $("speech-file").addEventListener("change", (e) => {
   e.target.value = "";
 });
 $("speech-go").addEventListener("click", transcribe);
-$("speech-stop").addEventListener("click", () => speech.post({ type: "cancel" }));
+$("speech-stop").addEventListener("click", () => {
+  speech.post({ type: "cancel" });
+  // Go hears Stop between tokens. The encoder reads the whole clip in one
+  // step first, which can take most of a minute for a long clip.
+  if (speechBusy && speechOut && speechOut.textContent === "") {
+    $("speech-stats").textContent = "Stopping once the audio has been read…";
+  }
+});
 
 // ---------------------------------------------------------------- start
 
