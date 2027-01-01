@@ -1,5 +1,7 @@
 # Phase 8 — first held-out tuning screen
 
+The [transfer and queueing study](transfer/README.md) covers the other five networks, a 512-request ResNet load check and the Phase 9 entry decision.
+
 ResNet was the only model with a faster median on both validation inputs and a nonempty plan. Keep tuning opt-in. The [fixed-policy comparison](policies/README.md) reproduced all 13 choices with a simple rule and tested 1, 4 and 16 concurrent callers. No new search modes are warranted yet.
 
 | Model | Tested / chosen | Median change | p95 change | Calibration |

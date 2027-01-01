@@ -71,25 +71,7 @@ func TestPhase8Policies(t *testing.T) {
 	file := "fixed"
 	if runtime.GOMAXPROCS(0) == 1 {
 		SetThreads(1)
-		rules := map[string]map[int]string{"panels": {}, "winograd": {}, "hybrid": {}}
-		_, err = m.execute(feeds[52], nil, func(i int, in, out []*Tensor) {
-			n := m.nodes[i]
-			if n.opType != "Conv" || len(m.candidates(n)) == 0 {
-				return
-			}
-			p, e := convGeometry(n, in[0].Shape, in[1].Shape, false)
-			if e != nil || p.group != 1 {
-				return
-			}
-			if winEligible(p) {
-				rules["winograd"][i] = "winograd"
-				rules["hybrid"][i] = "winograd"
-			}
-			if canPanel(p) {
-				rules["panels"][i] = "panels"
-				rules["hybrid"][i] = "panels"
-			}
-		}, false)
+		rules, err := m.fixedConvRules(feeds[52])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,4 +165,27 @@ func TestPhase8Policies(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, file+".json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func (m *Model) fixedConvRules(feed map[string]*Tensor) (map[string]map[int]string, error) {
+	rules := map[string]map[int]string{"panels": {}, "winograd": {}, "hybrid": {}}
+	_, err := m.execute(feed, nil, func(i int, in, out []*Tensor) {
+		n := m.nodes[i]
+		if n.opType != "Conv" || len(m.candidates(n)) == 0 {
+			return
+		}
+		p, e := convGeometry(n, in[0].Shape, in[1].Shape, false)
+		if e != nil || p.group != 1 {
+			return
+		}
+		if winEligible(p) {
+			rules["winograd"][i] = "winograd"
+			rules["hybrid"][i] = "winograd"
+		}
+		if canPanel(p) {
+			rules["panels"][i] = "panels"
+			rules["hybrid"][i] = "panels"
+		}
+	}, false)
+	return rules, err
 }

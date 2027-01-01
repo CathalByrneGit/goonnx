@@ -1,0 +1,7 @@
+model,choices,mismatches,outside_ops_pct,seed54_pct,seed55_pct
+mobile,0,0,0.323,,
+resnet,13,0,0.14,-19.33,-13.92
+rec,0,0,0.332,,
+det,5,0,0.267,1.27,-6.89
+minilm,0,0,0.68,,
+silero,0,0,0.875,,
