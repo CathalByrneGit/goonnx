@@ -406,7 +406,7 @@ func im2col(p convParams, x, col []float32, c0, c1 int) {
 
 func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m int, o []float32)) {
 	spatial := p.OH * p.OW
-	scratch := depth3Scratch(p)
+	scratch := depthTileScratch(p)
 	pfor(par, p.C, spatial*p.KH*p.KW, func(lo, hi int) {
 		var padded []float32
 		if scratch > 0 {
@@ -417,7 +417,7 @@ func convDepthwise(p convParams, x, w, out []float32, par bool, chanEpi func(m i
 			xc := x[c*p.H*p.W : (c+1)*p.H*p.W]
 			wc := w[c*p.KH*p.KW : (c+1)*p.KH*p.KW]
 			oc := out[c*spatial : (c+1)*spatial]
-			if padded != nil && depth3(p, xc, wc, oc, padded) {
+			if padded != nil && depthTile(p, xc, wc, oc, padded) {
 				if chanEpi != nil {
 					chanEpi(c, oc)
 				}

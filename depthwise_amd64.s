@@ -88,3 +88,62 @@ nextrow:
 	JNZ row
 	VZEROUPPER
 	RET
+
+// Five rows for one kernel column. R12 points at the fourth source row.
+// Separate multiply and add preserve the rounding of the axpy path.
+#define COLUMN5(X, A, B, C, D, E) \
+	VBROADCASTSS A(AX), Y1; \
+	VBROADCASTSS B(AX), Y2; \
+	VBROADCASTSS C(AX), Y3; \
+	VBROADCASTSS D(AX), Y4; \
+	VBROADCASTSS E(AX), Y5; \
+	VMULPS X(DX), Y1, Y1; \
+	VMULPS X(DX)(R8*1), Y2, Y2; \
+	VMULPS X(DX)(R8*2), Y3, Y3; \
+	VMULPS X(R12), Y4, Y4; \
+	VMULPS X(R12)(R8*1), Y5, Y5; \
+	VADDPS Y1, Y0, Y0; \
+	VADDPS Y2, Y0, Y0; \
+	VADDPS Y3, Y0, Y0; \
+	VADDPS Y4, Y0, Y0; \
+	VADDPS Y5, Y0, Y0
+
+// One padded channel, horizontal stride one and at least eight columns.
+TEXT ·depth5AVX(SB), NOSPLIT, $0-56
+	MOVQ x+0(FP), SI
+	MOVQ w+8(FP), AX
+	MOVQ out+16(FP), DI
+	MOVQ pitch+24(FP), R8
+	MOVQ h+32(FP), R9
+	MOVQ width+40(FP), R10
+	MOVQ stepY+48(FP), R11
+	SHLQ $2, R8
+	SHLQ $2, R11
+	LEAQ -8(R10), BX
+row5:
+	XORQ CX, CX
+tile5:
+	LEAQ (SI)(CX*4), DX
+	LEAQ (DX)(R8*2), R12
+	ADDQ R8, R12
+	VXORPS Y0, Y0, Y0
+	COLUMN5(0, 0, 20, 40, 60, 80)
+	COLUMN5(4, 4, 24, 44, 64, 84)
+	COLUMN5(8, 8, 28, 48, 68, 88)
+	COLUMN5(12, 12, 32, 52, 72, 92)
+	COLUMN5(16, 16, 36, 56, 76, 96)
+	VMOVUPS Y0, (DI)(CX*4)
+	CMPQ CX, BX
+	JE next5
+	ADDQ $8, CX
+	CMPQ CX, BX
+	CMOVQGT BX, CX
+	JMP tile5
+next5:
+	ADDQ R11, SI
+	LEAQ (DI)(R10*4), DI
+	DECQ R9
+	JNZ row5
+	VZEROUPPER
+	RET
+#undef COLUMN5

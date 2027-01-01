@@ -8,5 +8,5 @@ func vectorNorm(dst, src, scale, bias []float32, mean, inv float64) int { return
 func vectorAxpy(dst, src []float32, a float32) int                      { return 0 }
 func vectorBiasClip(x []float32, bias, lo, hi float32) int              { return 0 }
 
-func depth3Scratch(p convParams) int                        { return 0 }
-func depth3(p convParams, x, w, out, padded []float32) bool { return false }
+func depthTileScratch(p convParams) int                        { return 0 }
+func depthTile(p convParams, x, w, out, padded []float32) bool { return false }

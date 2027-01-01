@@ -47,3 +47,5 @@ The [instrumented runs](profile.csv) record 100 calls per model and build after 
 Convolution already accounts for about four fifths of typical runtime. Its share of extra time identifies where to measure next, without identifying a particular kernel as the cause. The [frozen recognizer](rec-before.jsonl) and [frozen detector](det-before.jsonl) also spent most of the additional time inside convolution.
 
 For the candidate, process CPU time increased by 33.80 ms and 24.97 ms respectively. The CPU clock brackets the wall timer and includes all runtime threads, so tiny negative wall-minus-CPU values are possible. Neither candidate recorded a completed GC cycle in its five slowest calls. The timers cannot distinguish changes in CPU frequency, memory stalls or contention within a convolution. Next break Conv timings down by input shape, group count and selected implementation.
+
+See the [5×5 depthwise study](DEPTH5.md) for per-layer profiles and paired AVX2 results.
