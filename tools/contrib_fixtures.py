@@ -113,6 +113,24 @@ def rope():
          {"x": x, "pos": pos, "cos": cos2, "sin": sin2})
 
 
+@case
+def gqa():
+    nq, nkv, h = 9, 3, 8
+    for name, S, P, scale in [("gqa_prefill", 5, 0, 0.125), ("gqa_decode", 1, 6, 0.125), ("gqa_chunk", 3, 4, 0.125), ("gqa_default_scale", 4, 2, None)]:
+        q, k, v = f32(1, S, nq * h), f32(1, S, nkv * h), f32(1, S, nkv * h)
+        pk, pv = f32(1, nkv, P, h), f32(1, nkv, P, h)
+        seqlens = np.array([P + S - 1], np.int32)
+        total = np.array(P + S, np.int32)
+        attrs = {"num_heads": nq, "kv_num_heads": nkv}
+        if scale is not None:
+            attrs["scale"] = scale
+        n = helper.make_node("GroupQueryAttention", ["q", "k", "v", "pk", "pv", "seqlens", "total"], ["o", "presk", "presv"],
+                             domain="com.microsoft", **attrs)
+        feeds = {"q": q, "k": k, "v": v, "pk": pk, "pv": pv, "seqlens": seqlens, "total": total}
+        ins = [vi(nm, feeds[nm]) for nm in ["q", "k", "v", "pk", "pv", "seqlens", "total"]]
+        save(name, model([n], ins, [out("o"), out("presk"), out("presv")]), feeds)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     inspect_fixture()
