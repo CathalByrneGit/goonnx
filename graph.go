@@ -84,6 +84,10 @@ type Model struct {
 type Options struct {
 	// DisableOptimizations turns off constant folding and operator fusion.
 	DisableOptimizations bool
+	// ExternalData holds the contents of a model's external data files by
+	// location, for models loaded from memory with Load. The model keeps
+	// references into these slices, so they must not be changed afterwards.
+	ExternalData map[string][]byte
 }
 
 // LoadFile reads and prepares an ONNX model from disk.
@@ -92,14 +96,20 @@ func LoadFile(path string, opts ...Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	return load(b, filepath.Dir(path), opts...)
+	return load(b, extSource{dir: filepath.Dir(path)}, opts...)
 }
 
-// Load prepares an ONNX model from bytes. External data is not supported for
-// in-memory models.
-func Load(b []byte, opts ...Options) (*Model, error) { return load(b, ".", opts...) }
+// Load prepares an ONNX model from bytes. External data comes from
+// Options.ExternalData.
+func Load(b []byte, opts ...Options) (*Model, error) {
+	src := extSource{dir: "."}
+	if len(opts) > 0 && opts[0].ExternalData != nil {
+		src = extSource{mem: opts[0].ExternalData}
+	}
+	return load(b, src, opts...)
+}
 
-func load(b []byte, dir string, opts ...Options) (*Model, error) {
+func load(b []byte, dir extSource, opts ...Options) (*Model, error) {
 	var opt Options
 	if len(opts) > 0 {
 		opt = opts[0]
@@ -124,15 +134,29 @@ func load(b []byte, dir string, opts ...Options) (*Model, error) {
 	for _, init := range g.Initializers {
 		// Copy raw INT4 bytes directly. Do not retain the caller's model
 		// buffer or materialize an eight-times-larger temporary integer slice.
-		if layouts[init.Name] == packedNibbles && init.DataType == dtUint8 && init.DataLoc == 0 && len(init.RawData) > 0 {
+		if layouts[init.Name] == packedNibbles && init.DataType == dtUint8 && ((init.DataLoc == 0 && len(init.RawData) > 0) || init.DataLoc == 1) {
 			shape, size, err := init.dimensions()
 			if err != nil {
 				return nil, err
 			}
-			if len(init.RawData) != size {
+			var nibbles []byte
+			if init.DataLoc == 1 {
+				// External packed weights are read once, as bytes, and never
+				// widened to integers.
+				if nibbles, err = init.readExternal(dir, size); err != nil {
+					return nil, fmt.Errorf("onnx: tensor %q: %w", init.Name, err)
+				}
+				h := sha256.New()
+				h.Write(m.source[:])
+				h.Write(nibbles)
+				copy(m.source[:], h.Sum(nil))
+			} else if len(init.RawData) == size {
+				nibbles = append([]byte(nil), init.RawData...)
+			}
+			if len(nibbles) != size {
 				return nil, fmt.Errorf("onnx: invalid packed weight size for %q", init.Name)
 			}
-			compact[init.Name] = compactWeight{nibbles: append([]byte(nil), init.RawData...)}
+			compact[init.Name] = compactWeight{nibbles: nibbles}
 			m.consts[init.Name] = &Tensor{DType: Int64, Shape: shape}
 			continue
 		}
@@ -226,7 +250,7 @@ func uniq(s []string) []string {
 
 // buildNodes turns a graph's nodes into runnable ones, and lists the
 // operators it cannot run.
-func (m *Model) buildNodes(g *graphProto, dir string) ([]*node, []string, error) {
+func (m *Model) buildNodes(g *graphProto, dir extSource) ([]*node, []string, error) {
 	var nodes []*node
 	var missing []string
 	// Runtime integers use int64 storage. Preserve declared zero-point

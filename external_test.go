@@ -35,7 +35,7 @@ func BenchmarkExternalInitializers(b *testing.B) {
 				m := Model{consts: map[string]*Tensor{}}
 				for j := range tensors {
 					tp := &tensors[j]
-					t, err := tp.toTensor(dir)
+					t, err := tp.toTensor(extSource{dir: dir})
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -56,7 +56,7 @@ func TestExternalRange(t *testing.T) {
 		if length != "" {
 			tp.External["length"] = length
 		}
-		got, err := tp.toTensor(dir)
+		got, err := tp.toTensor(extSource{dir: dir})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestExternalRange(t *testing.T) {
 		{"0", "0", []int64{math.MaxInt64, 2}}, {"0", "0", []int64{math.MaxInt64}},
 	} {
 		tp := tensorProto{DataType: dtUint8, DataLoc: 1, Dims: tc.dims, External: map[string]string{"location": "weights", "offset": tc.offset, "length": tc.length}}
-		if _, err := tp.toTensor(dir); err == nil {
+		if _, err := tp.toTensor(extSource{dir: dir}); err == nil {
 			t.Fatalf("accepted %+v", tc)
 		}
 	}
@@ -113,7 +113,32 @@ func TestExternalLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tp := tensorProto{DataType: dtUint8, DataLoc: 1, External: map[string]string{"location": "../weight"}}
-	if _, err := tp.toTensor(dir); err == nil {
+	if _, err := tp.toTensor(extSource{dir: dir}); err == nil {
 		t.Fatal("external weight escaped model directory")
+	}
+}
+
+// Models loaded from memory (the browser) take their external data from
+// Options.ExternalData instead of files.
+func TestExternalInMemory(t *testing.T) {
+	data := make([]byte, 4+8)
+	binary.LittleEndian.PutUint32(data[4:], math.Float32bits(1.5))
+	binary.LittleEndian.PutUint32(data[8:], math.Float32bits(-2))
+	src := extSource{mem: map[string][]byte{"w.data": data}}
+	tp := tensorProto{Name: "w", Dims: []int64{2}, DataType: dtFloat, DataLoc: 1, External: map[string]string{"location": "w.data", "offset": "4", "length": "8"}}
+	got, err := tp.toTensor(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.F, []float32{1.5, -2}) {
+		t.Fatalf("got %v", got.F)
+	}
+	tp.External["offset"] = "8"
+	if _, err := tp.toTensor(src); err == nil {
+		t.Fatal("range past the end was accepted")
+	}
+	tp.External["location"] = "other.data"
+	if _, err := tp.toTensor(src); err == nil {
+		t.Fatal("missing in-memory file was accepted")
 	}
 }
