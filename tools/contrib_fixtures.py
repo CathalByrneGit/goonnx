@@ -146,6 +146,18 @@ def gqa_rotary():
         save(name, model([n], [vi(nm, feeds[nm]) for nm in names], [out("o"), out("presk"), out("presv")]), feeds)
 
 
+@case
+def mha():
+    nh, h, S, L = 8, 16, 3, 7
+    for name, kshape, scale in [("mha_cross_bnsh", (1, nh, L, h), 0.088), ("mha_cross_3d", (1, L, nh * h), None)]:
+        feeds = {"q": f32(1, S, nh * h), "k": f32(*kshape), "v": f32(*kshape)}
+        attrs = {"num_heads": nh}
+        if scale is not None:
+            attrs["scale"] = scale
+        n = helper.make_node("MultiHeadAttention", ["q", "k", "v"], ["o"], domain="com.microsoft", **attrs)
+        save(name, model([n], [vi(nm, feeds[nm]) for nm in ["q", "k", "v"]], [out("o")]), feeds)
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     inspect_fixture()
