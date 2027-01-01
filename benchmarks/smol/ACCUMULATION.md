@@ -82,3 +82,32 @@ Both new builds improved the observed single-row medians and slowed both prefill
 Keep the default. Prioritize a dedicated-host replay of split2 because it preserved the prior accuracy with the lowest FP64 violation count. Switching the summation order solely for single-row calls would jeopardize exact agreement with full-prefix execution.
 
 Both variants passed [all 12 additional numerical checks](avx_accuracy.csv) against ORT on MobileNetV2, ResNet, OCR recognition and detection, MiniLM and Silero. Each model used one synthetic input (seed 45) per build. These checks cover correctness only.
+
+## Paired prefill measurements
+
+The latest split2 four-row kernel traverses both halves in one assembly call. It shares one input offset across the four rows and unrolls two inner steps at a time. A single extra step handles odd half lengths. The first partial sum still goes to the output buffer. This preserves the FP32 addition order of the two-call version in d3bdd5c. The default and single-row kernels are unchanged.
+
+The four full-prefix SmolLM2 output files matched d3bdd5c split2 byte for byte (1,572,864 logits). Cached outputs matched full prefixes exactly. The strict comparison with ORT still has 28 violations. A separate unit test compares every output bit and untouched padding for ten inner dimensions, including 258 and 1534.
+
+[Paired measurements](prefill.csv) use the same process, buffers and traversal for all three kernels. Each shape ran in 24 rounds per run, cycling through all six execution orders. Each of three logical CPUs ran the study twice, sequentially, giving 144 paired samples per shape. Each sample averages repeated projections. The table gives the median of within-round time ratios minus one. Negative values indicate a lower time for the unrolled kernel.
+
+| Rows × outputs × inner width | vs default | vs previous split2 | Faster than default |
+| --- | ---: | ---: | ---: |
+| 64 × 576 × 576 | −3.2% | −1.5% | 88/144 |
+| 64 × 576 × 1536 | +2.9% | +1.8% | 65/144 |
+| 64 × 384 × 384 | −3.1% | −2.5% | 87/144 |
+| 64 × 384 × 1536 | −1.3% | −2.3% | 76/144 |
+| 24 × 576 × 864 | −2.2% | −2.1% | 77/144 |
+
+This measures packed tile execution only. The earlier separate-process measurements included the dense dispatch path and were sensitive to host variability. The two studies cannot establish an end-to-end speedup. Keep split2 opt-in pending dedicated-host validation.
+
+Reproduce on Linux amd64 with AVX2 and FMA. Substitute CPUs allowed by the local scheduler.
+
+```sh
+go test -tags split2 -c -o /tmp/prefill
+for cpu in 0 1 2 0 1 2; do
+  GOONNX_PREFILL=1 taskset -c "$cpu" /tmp/prefill -test.cpu 1 -test.run TestPrefillStudy -test.v
+done
+```
+
+[Six network checks](prefill_accuracy.csv) with seed 46 passed against ONNX Runtime. The previous and unrolled split2 kernels produced the same maximum absolute error on each network. These checks cover one input per network and do not establish end-to-end latency.
