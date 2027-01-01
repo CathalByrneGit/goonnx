@@ -65,7 +65,7 @@ func TestBF16(t *testing.T) {
 func TestNBitsManyRows(t *testing.T) {
 	const cols, block = 40, 32
 	for _, rows := range []int{8, 33} {
-		for _, k := range []int{64, 100} {
+		for _, k := range []int{64, 100, 300} {
 			for _, withZP := range []bool{false, true} {
 				blocks := (k + block - 1) / block
 				zbytes := (blocks + 1) / 2
