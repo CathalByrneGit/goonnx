@@ -7,6 +7,10 @@ The browser demo's speech section runs [Cohere Transcribe 2 Nano](https://huggin
 
 The model has 450 million parameters and covers 14 languages. Its weights are 4-bit `MatMulNBits`, asymmetric, with blocks of 32 in the encoder and 64 in the decoder; activations are FP32.
 
+## Credit
+
+This work follows Robert Wittams's [Earshot](https://robert.wittams.com/posts/earshot/), which showed Cohere Transcribe 2 Nano running in a browser tab with WebGPU and published the [4-bit ONNX conversion](https://huggingface.co/rjwittams/cohere-transcribe-2-nano-onnx-q4) used here, with its export scripts and checksums. The model itself is [Cohere's](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano), under Apache 2.0. The test clip is from LibriSpeech.
+
 ## What goonnx needed
 
 | Change | Check |

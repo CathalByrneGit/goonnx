@@ -132,6 +132,7 @@
       <button type="button" id="load-speech">Load the model, 293 MB</button>
     </div>
     <p class="note">Cohere Transcribe 2 Nano has 450 million parameters. Check important transcripts.</p>
+    <p class="note">The idea comes from Robert Wittams's <a href="https://robert.wittams.com/posts/earshot/">Earshot</a>, which runs this model in the browser with WebGPU. The 4-bit conversion used here is from that project; the model is <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano">Cohere's</a>.</p>
     <p id="speech-progress" class="progress-line" hidden><progress id="speech-bar" max="1" value="0"></progress> <span id="speech-progress-label"></span></p>
     <p id="speech-message" class="answer" aria-live="polite"></p>
     <div id="speech-body" hidden>
