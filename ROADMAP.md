@@ -8,7 +8,7 @@ This is a proposal for a small team, with elapsed time counted from approval. Ti
 
 ## Current position
 
-Phases 1–5 have working implementations and regression coverage. Phase 6 has 18 passing network comparisons, with dedicated-host reproducibility, malformed inputs and hardware coverage still open. Phase 7 is active. The mixed-precision MiniLM result clears the 25% memory target on one fixture. The [single-host comparison](benchmarks/phase7/README.md) cleared the 15% warm median target for vision and speech in a preliminary run. Two performance requirements still need validation across hardware and days, including the 5% p95 limit in every family. The longer MiniLM check measured +8.4% p95. Investigate MatMul and the exported GELU sequence before repeating the full comparison. Phases 8–10 remain conditional.
+Phases 1–5 have working implementations and regression coverage. Phase 6 has 18 passing network comparisons, with dedicated-host reproducibility, malformed inputs and hardware coverage still open. Phase 7 is active. The mixed-precision MiniLM result clears the 25% memory target on one fixture. The [single-host comparison](benchmarks/phase7/README.md) cleared the 15% warm median target for vision and speech in a preliminary run. Two performance requirements still need validation across hardware and days, including the 5% p95 limit in every family. The longer MiniLM check measured +8.4% p95. An [opt-in GELU fusion](benchmarks/phase7/gelu/README.md) measured −21.2% p95 against the same baseline on the regression input. Repeat the balanced comparison across hardware and sequence lengths before changing the default. Phases 8–10 remain conditional.
 
 ## How to decide
 

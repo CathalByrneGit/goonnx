@@ -11,6 +11,7 @@ import (
 //   - MatMul followed by Add of a bias -> MatMul with the bias added in place
 //   - QuantizeLinear followed by DequantizeLinear -> one rounding in float
 func (m *Model) fuse() {
+	m.fuseErfGelu()
 	for changed := true; changed; {
 		changed = m.fuseConvBN() || m.fuseConvAct() || m.fuseConvSwish() || m.fuseMatMulAdd() || m.fuseQuantDequant()
 	}
