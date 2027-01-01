@@ -1,0 +1,61 @@
+package goonnx
+
+import (
+	"fmt"
+	"math/rand"
+	"slices"
+	"testing"
+)
+
+//go:noescape
+func directStore(k int, a *float32, lda int, b *float32, c *float32, ldc int)
+
+// Full tiles only. The activation and output channel strides both equal n.
+func directPointwise(m, n, k int, w, x, y []float32) {
+	if m%4 != 0 || n%16 != 0 || k <= 0 || len(w) != m*k || len(x) != n*k || len(y) != m*n {
+		panic("invalid shape")
+	}
+	for j := 0; j < n; j += 16 {
+		for i := 0; i < m; i += 4 {
+			directStore(k, &w[i*k], k, &x[j], &y[i*n+j], n)
+		}
+	}
+}
+
+func BenchmarkPointwiseStudy(b *testing.B) {
+	if !hasAVX2FMA || accumulationParts != 1 {
+		b.Skip("requires ordinary AVX2+FMA")
+	}
+	for _, shape := range [][3]int{{32, 25600, 16}, {48, 6400, 48}, {96, 1600, 96}, {240, 960, 240}, {480, 480, 480}} {
+		m, n, k := shape[0], shape[1], shape[2]
+		b.Run(fmt.Sprintf("M%dN%dK%d", m, n, k), func(b *testing.B) {
+			rng := rand.New(rand.NewSource(42))
+			w, x := make([]float32, m*k), make([]float32, k*n)
+			for _, v := range [][]float32{w, x} {
+				for i := range v {
+					v[i] = rng.Float32() - 0.5
+				}
+			}
+			y, ref := make([]float32, m*n), make([]float32, m*n)
+			packed := func() { gemmEpi(m, n, k, w, x, y, false, false, nil) }
+			direct := func() { directPointwise(m, n, k, w, x, y) }
+			packed()
+			copy(ref, y)
+			clear(y)
+			direct()
+			if !slices.Equal(ref, y) {
+				b.Fatal("different outputs")
+			}
+			for _, op := range []struct {
+				name string
+				fn   func()
+			}{{"packed", packed}, {"direct", direct}} {
+				b.Run(op.name, func(b *testing.B) {
+					for i := 0; i < b.N; i++ {
+						op.fn()
+					}
+				})
+			}
+		})
+	}
+}

@@ -11,7 +11,7 @@ FAMILIES = {"vision": ("mobile", "resnet"), "ocr": ("rec", "det"),
             "embeddings": ("minilm",), "speech": ("silero",)}
 
 
-def summarize(rows, hashes, *, minilm_only=False, ocr_only=False):
+def summarize(rows, hashes, *, minilm_only=False, ocr_only=False, by_model=False):
     if minilm_only and ocr_only:
         raise ValueError("choose one isolated comparison")
     families = FAMILIES
@@ -19,6 +19,9 @@ def summarize(rows, hashes, *, minilm_only=False, ocr_only=False):
         families = {"embeddings": FAMILIES["embeddings"]}
     elif ocr_only:
         families = {"ocr": FAMILIES["ocr"]}
+    if by_model:
+        # Keep the same required models and draw order as the family report.
+        families = {m: (m,) for models in families.values() for m in models}
     config = set()
     lengths = set()
     grouped = {m: [] for family in families.values() for m in family}
@@ -72,6 +75,8 @@ def summarize(rows, hashes, *, minilm_only=False, ocr_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument("--by-model", action="store_true",
+                        help="report individual models while requiring the full selected suite")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--ocr-only", action="store_true", help="require both OCR models in a separate log")
     scope.add_argument("--minilm-only", action="store_true", help="separate follow-up, excluded from family results")
@@ -80,7 +85,8 @@ if __name__ == "__main__":
     hashes = {Path(name).stem: digest for digest, name in
               (line.split() for line in manifest.read_text().splitlines())}
     with args.log.open() as f:
-        results = summarize(map(json.loads, f), hashes, minilm_only=args.minilm_only, ocr_only=args.ocr_only)
+        results = summarize(map(json.loads, f), hashes, minilm_only=args.minilm_only, ocr_only=args.ocr_only,
+                            by_model=args.by_model)
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow(["family", "median_ratio", "p95_ratio", "median_upper95", "p95_upper95"])
+    out.writerow(["model" if args.by_model else "family", "median_ratio", "p95_ratio", "median_upper95", "p95_upper95"])
     out.writerows(results)

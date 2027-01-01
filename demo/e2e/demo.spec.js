@@ -270,3 +270,96 @@ test("output names wrap only where they can, and the table fits a phone", async 
     await page.close();
   }
 });
+
+// ---------------------------------------------------------------- chat
+// The page downloads SmolLM2 from Hugging Face. These tests serve the copy
+// that demo/models/fetch.sh saved instead, so they need no network.
+
+const hf = "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/**";
+
+// serveSmol answers the page's Hugging Face requests with a redirect to the
+// test server's copy (Playwright cannot pass a 118 MB body through a route).
+// With junk, the model is replaced by 1 KB of junk instead.
+async function serveSmol(page, { junk = false } = {}) {
+  await page.route(hf, (r) => {
+    const name = r.request().url().endsWith("tokenizer.json") ? "tokenizer.json" : "model_q4f16.onnx";
+    if (junk && name !== "tokenizer.json") {
+      return r.fulfill({ status: 200, body: Buffer.alloc(1024, 7), headers: { "Access-Control-Allow-Origin": "*" } });
+    }
+    return r.fulfill({ status: 302, headers: { Location: `http://127.0.0.1:8123/smol/${name}`, "Access-Control-Allow-Origin": "*" } });
+  });
+}
+
+async function loadChat(page) {
+  await page.locator("#load-chat").scrollIntoViewIfNeeded();
+  await page.click("#load-chat");
+  await expect(page.locator("#chat-body")).toBeVisible({ timeout: 120000 });
+}
+
+async function send(page, text) {
+  await page.fill("#chat-input", text);
+  await page.click("#chat-send");
+}
+
+test("the privacy line says what is downloaded and what is never uploaded", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".privacy")).toHaveText(
+    "Everything runs in this tab on one thread. The chat model is downloaded from Hugging Face; your drawings, images, models and messages are never uploaded.",
+  );
+});
+
+test("chat loads only when asked, and answers a question", async ({ page }) => {
+  test.setTimeout(240000);
+  let asked = 0;
+  page.on("request", (r) => {
+    if (r.url().includes("huggingface.co")) asked++;
+  });
+  await serveSmol(page);
+  await open(page);
+  await page.waitForLoadState("networkidle");
+  expect(asked).toBe(0);
+  await loadChat(page);
+  await send(page, "What is the capital of France?");
+  await expect(page.locator(".chat-you")).toHaveText("What is the capital of France?");
+  await expect(page.locator(".chat-reply")).toContainText("Paris", { timeout: 120000 });
+  await expect(page.locator("#chat-stats")).toContainText("tokens a second in this browser, on one thread", { timeout: 120000 });
+  await expect(page.locator("#chat-send")).toBeEnabled();
+});
+
+test("Stop ends a reply, and the next message is answered", async ({ page }) => {
+  test.setTimeout(240000);
+  await serveSmol(page);
+  await open(page);
+  await loadChat(page);
+  await send(page, "Write a long story about a dragon who learns to bake bread.");
+  await expect(page.locator(".chat-reply")).not.toHaveText("", { timeout: 120000 });
+  await page.click("#chat-stop");
+  await expect(page.locator("#chat-stats")).toContainText("Stopped", { timeout: 10000 });
+  await expect(page.locator("#chat-stop")).toBeHidden();
+  await send(page, "What is the capital of France?");
+  await expect(page.locator(".chat-reply")).toContainText("Paris", { timeout: 120000 });
+});
+
+test("a damaged chat download gives a message and offers Load again", async ({ page }) => {
+  await serveSmol(page, { junk: true });
+  await open(page);
+  await page.locator("#load-chat").scrollIntoViewIfNeeded();
+  await page.click("#load-chat");
+  await expect(page.locator("#chat-message")).toHaveText("The chat model download is damaged. Load it again.", { timeout: 60000 });
+  await expect(page.locator("#load-chat")).toBeEnabled();
+  await expect(page.locator("#chat-body")).toBeHidden();
+});
+
+test("digits are answered while the chat model is replying", async ({ page }) => {
+  test.setTimeout(240000);
+  await serveSmol(page);
+  await open(page);
+  await loadChat(page);
+  await send(page, "Write a long story about a dragon who learns to bake bread.");
+  await expect(page.locator(".chat-reply")).not.toHaveText("", { timeout: 120000 });
+  await page.click("#clear");
+  await stroke(page, [[0.5, 0.2], [0.5, 0.8]]);
+  await expect(answer(page)).toHaveText("1");
+  await expect(page.locator("#chat-stop")).toBeVisible();
+  await page.click("#chat-stop");
+});

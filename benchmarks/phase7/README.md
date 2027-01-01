@@ -1,5 +1,7 @@
 # Phase 7 progress
 
+See the [40-call default screen and post-merge MiniLM replay](default5/README.md) for updated measurements.
+
 The [mixed-precision MiniLM check](../compact/README.md) measured a 26.1% reduction in incremental peak memory against 496c37e, clearing the 25% threshold on that fixture. The performance requirements remain open. The following comparison tests whether the default build is a plausible candidate for dedicated-host validation.
 
 ## Single-host comparison
