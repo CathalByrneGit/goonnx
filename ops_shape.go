@@ -33,7 +33,7 @@ func init() {
 
 func opConstant(n *node, in []*Tensor) ([]*Tensor, error) {
 	if a, ok := n.attrs["value"]; ok && a.T != nil {
-		t, err := a.T.toTensor(".")
+		t, err := a.T.toTensor(extSource{dir: "."})
 		return []*Tensor{t}, err
 	}
 	if a, ok := n.attrs["value_float"]; ok {
@@ -464,7 +464,7 @@ func opCast(n *node, in []*Tensor) ([]*Tensor, error) {
 func opConstantOfShape(n *node, in []*Tensor) ([]*Tensor, error) {
 	shape := toInts(in[0].AsInt())
 	if a, ok := n.attrs["value"]; ok && a.T != nil {
-		v, err := a.T.toTensor(".")
+		v, err := a.T.toTensor(extSource{dir: "."})
 		if err != nil {
 			return nil, err
 		}

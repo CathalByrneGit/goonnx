@@ -60,3 +60,62 @@ func TestBF16(t *testing.T) {
 		t.Fatal("ties to even")
 	}
 }
+
+// Many rows (the speech encoder sends ~125 at once) go through the GEMM path.
+func TestNBitsManyRows(t *testing.T) {
+	const cols, block = 40, 32
+	for _, rows := range []int{8, 33} {
+		for _, k := range []int{64, 100, 300} {
+			for _, withZP := range []bool{false, true} {
+				blocks := (k + block - 1) / block
+				zbytes := (blocks + 1) / 2
+				n := &node{attrs: map[string]*attrProto{"K": {I: int64(k)}, "N": {I: cols}, "block_size": {I: block}}}
+				a, w, s := benchTensor(rows, k), NewInt(cols, blocks, block/2), benchTensor(cols, blocks)
+				packed := make([]byte, len(w.I))
+				for i := range w.I {
+					w.I[i] = int64(i * 37 % 256)
+					packed[i] = byte(w.I[i])
+				}
+				bias := benchTensor(cols)
+				var z *Tensor
+				if withZP {
+					z = NewInt(cols, zbytes)
+					for i := range z.I {
+						z.I[i] = int64((i + 3) * 53 % 256)
+					}
+				}
+				n.aux = packed
+				before := nbitsGEMMCalls.Load()
+				y, err := matmulNBits(n, []*Tensor{a, w, s, z, nil, bias})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if nbitsGEMMCalls.Load() == before {
+					t.Fatalf("rows=%d: GEMM path not taken", rows)
+				}
+				for i, v := range y[0].F {
+					j := i % cols
+					want := bias.F[j]
+					for l := 0; l < k; l++ {
+						b := l / block
+						zv := int64(8)
+						if z != nil {
+							zv = nibble(z.I[j*zbytes:], b)
+						}
+						want += a.F[i/cols*k+l] * float32(nibble(w.I, j*blocks*block+l)-zv) * s.F[j*blocks+b]
+					}
+					if d := float64(v - want); d > 1e-4*(1+abs64(float64(want))) || -d > 1e-4*(1+abs64(float64(want))) {
+						t.Fatalf("rows=%d k=%d zp=%v %d: got %g want %g", rows, k, withZP, i, v, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func abs64(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

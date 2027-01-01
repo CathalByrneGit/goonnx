@@ -4,7 +4,7 @@
 
 A pure-Go ONNX inference runtime and CLI. It has no cgo and no `libonnxruntime`, so it builds as a single static binary for Linux, macOS and Windows on amd64 and arm64.
 
-**[Try it in your browser](https://cathalbyrnegit.github.io/goonnx/)**: draw a digit, read a line of text, load your own model, or chat with SmolLM2, a 135M-parameter language model downloaded from Hugging Face. Nothing is uploaded.
+**[Try it in your browser](https://cathalbyrnegit.github.io/goonnx/)**: draw a digit, read a line of text, load your own model, chat with SmolLM2, a 135M-parameter language model, or turn speech into text with Cohere Transcribe 2 Nano. Both models are downloaded from Hugging Face; nothing is uploaded. The speech section was inspired by Robert Wittams's [Earshot](https://robert.wittams.com/posts/earshot/), whose 4-bit conversion of the model it uses.
 
 ```sh
 go install github.com/CathalByrneGit/goonnx/cmd/goonnx@latest

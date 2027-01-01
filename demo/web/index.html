@@ -16,7 +16,7 @@
     <a href="https://github.com/CathalByrneGit/goonnx">GitHub</a>
   </div>
   <h1>ONNX models in pure Go, running in this tab.</h1>
-  <p class="privacy">Everything runs in this tab on one thread. The chat model is downloaded from Hugging Face; your drawings, images, models and messages are never uploaded.</p>
+  <p class="privacy">Everything runs in this tab on one thread. The chat and speech models are downloaded from Hugging Face; your drawings, images, recordings, models and messages are never uploaded.</p>
   <div id="status" class="status" role="status">Starting goonnx…</div>
   <div id="fail" class="fail" hidden>
     <p>The demo could not start. It needs an up-to-date browser and a working connection.</p>
@@ -124,6 +124,57 @@
         <p class="chat-reply" aria-live="polite"></p>
       </div>
       <p id="chat-stats" class="stats"></p>
+    </div>
+  </section>
+  <section id="speech" aria-labelledby="speech-h">
+    <div class="head">
+      <h2 id="speech-h"><span class="n" aria-hidden="true">5</span>Turn speech into text</h2>
+      <button type="button" id="load-speech">Load the model, 293 MB</button>
+    </div>
+    <p class="note">Cohere Transcribe 2 Nano has 450 million parameters. Check important transcripts.</p>
+    <p class="note">The idea comes from Robert Wittams's <a href="https://robert.wittams.com/posts/earshot/">Earshot</a>, which runs this model in the browser with WebGPU. The 4-bit conversion used here is from that project; the model is <a href="https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano">Cohere's</a>.</p>
+    <p id="speech-progress" class="progress-line" hidden><progress id="speech-bar" max="1" value="0"></progress> <span id="speech-progress-label"></span></p>
+    <p id="speech-message" class="answer" aria-live="polite"></p>
+    <div id="speech-body" hidden>
+      <div class="buttons">
+        <button type="button" id="speech-record">Record</button>
+        <label class="file-button" for="speech-file">Choose an audio file</label>
+        <input id="speech-file" class="visually-hidden" type="file" accept="audio/*">
+      </div>
+      <p id="speech-clip" class="clip-line"><meter id="speech-level" min="0" max="1" value="0" hidden></meter> <span id="speech-clip-label">Record up to 30 seconds, or choose a file.</span></p>
+      <div class="speech-options">
+        <div>
+          <label class="field-label" for="speech-language">Language</label>
+          <select id="speech-language">
+            <option value="">Detect automatically</option>
+          <option value="ar">Arabic</option>
+          <option value="zh">Chinese</option>
+          <option value="nl">Dutch</option>
+          <option value="en">English</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="el">Greek</option>
+          <option value="it">Italian</option>
+          <option value="ja">Japanese</option>
+          <option value="ko">Korean</option>
+          <option value="pl">Polish</option>
+          <option value="pt">Portuguese</option>
+          <option value="es">Spanish</option>
+          <option value="vi">Vietnamese</option>
+          </select>
+        </div>
+        <fieldset>
+          <legend class="field-label">Text</legend>
+          <label><input type="radio" name="speech-mode" value="verbatim" checked> Every word as said</label>
+          <label><input type="radio" name="speech-mode" value="clean"> Cleaned up, without fillers</label>
+        </fieldset>
+      </div>
+      <div class="buttons run-row">
+        <button type="button" id="speech-go" class="primary" disabled>Transcribe</button>
+        <button type="button" id="speech-stop" hidden>Stop</button>
+      </div>
+      <p id="speech-text" class="transcript" aria-live="polite"></p>
+      <p id="speech-stats" class="stats"></p>
     </div>
   </section>
 </main>

@@ -30,7 +30,7 @@ jobs:
         with:
           path: demo/models/fetched
           key: demo-models-${{ hashFiles('demo/models/fetch.sh') }}
-      - name: Fetch the demo's text and chat models
+      - name: Fetch the demo's text, chat and speech models
         run: demo/models/fetch.sh
       - name: Test in WebAssembly
         run: make test-wasm
