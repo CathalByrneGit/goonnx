@@ -652,12 +652,23 @@ func pool2d(n *node, x *Tensor, isMax bool) ([]*Tensor, error) {
 	OH := outDim(H, pads[0], pads[2], ekh, s[0])
 	OW := outDim(W, pads[1], pads[3], ekw, s[1])
 	out := newFloatZero(N, C, OH, OW)
+	max3 := isMax && k[0] == 3 && k[1] == 3 && d[0] == 1 && d[1] == 1
 	parallelFor(N*C, OH*OW*k[0]*k[1], func(lo, hi int) {
 		for i := lo; i < hi; i++ {
 			src := x.F[i*H*W : (i+1)*H*W]
 			dst := out.F[i*OH*OW : (i+1)*OH*OW]
 			for oy := 0; oy < OH; oy++ {
 				for ox := 0; ox < OW; ox++ {
+					// Keep the generic border handling and row-major max order.
+					if max3 {
+						y, x0 := oy*s[0]-pads[0], ox*s[1]-pads[1]
+						if y >= 0 && y <= H-3 && x0 >= 0 && x0 <= W-3 {
+							j := y*W + x0
+							a, b, c := src[j:j+3], src[j+W:j+W+3], src[j+2*W:j+2*W+3]
+							dst[oy*OW+ox] = max(float32(math.Inf(-1)), a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+							continue
+						}
+					}
 					var acc float32
 					if isMax {
 						acc = float32(math.Inf(-1))

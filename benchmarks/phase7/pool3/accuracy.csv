@@ -1,0 +1,8 @@
+worker,model,seed,ort_version,check,max_error
+fused,mobile,49,1.32.0,pass,1.1920928955078125e-05
+fused,resnet,49,1.32.0,pass,2.682209014892578e-06
+fused,rec,49,1.32.0,pass,3.516674041748047e-06
+fused,det,49,1.32.0,pass,1.2243249969401404e-07
+fused,minilm,49,1.32.0,pass,2.86102294921875e-06
+fused,silero,49,1.32.0,pass,1.7881393432617188e-07
+pool,resnet,49,1.32.0,pass,2.682209014892578e-06

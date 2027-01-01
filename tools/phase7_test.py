@@ -49,6 +49,19 @@ class Phase7Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, self.hashes)
 
+    def test_single_model(self):
+        rows = [r for r in self.rows if r["model"] == "resnet"]
+        results = summarize(rows, self.hashes, single_model="resnet")
+        self.assertEqual(results[0][0], "resnet")
+        np.testing.assert_allclose(results[0][1:], [1.0]*4)
+        for bad in (self.rows, rows[:-1], rows[:-1]+[rows[-2]]):
+            with self.assertRaises(ValueError):
+                summarize(bad, self.hashes, single_model="resnet")
+        with self.assertRaises(ValueError):
+            summarize(rows, self.hashes, single_model="resnet", ocr_only=True)
+        with self.assertRaises(ValueError):
+            summarize(rows, self.hashes, single_model="unknown")
+
     def test_isolate_followup(self):
         mini = [r for r in self.rows if r["model"] == "minilm"]
         self.assertEqual(len(summarize(mini, self.hashes, minilm_only=True)), 1)
