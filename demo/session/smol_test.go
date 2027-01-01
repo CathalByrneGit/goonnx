@@ -3,9 +3,11 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	onnx "github.com/CathalByrneGit/goonnx"
 )
@@ -54,12 +56,19 @@ func TestSmolMatchesORT(t *testing.T) {
 		for k, v := range past {
 			in[k] = v
 		}
+		begin := time.Now()
 		out, err := m.Run(in)
+		elapsed := time.Since(begin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		logits := out["logits"]
 		last := logits.F[(n-1)*49152 : n*49152]
+		for i, v := range last {
+			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+				t.Fatalf("step %d nonfinite logit %d", step, i)
+			}
+		}
 		order := make([]int, len(last))
 		for i := range order {
 			order[i] = i
@@ -77,9 +86,22 @@ func TestSmolMatchesORT(t *testing.T) {
 			t.Errorf("step 0 top 5 %v, want %v", order[:5], ref.Top5)
 		}
 		got = append(got, order[0])
-		for k := range past {
-			past[k] = out["present"+k[len("past_key_values"):]]
+		cacheBytes := 0
+		for k, prev := range past {
+			next := out["present"+k[len("past_key_values"):]]
+			if next == nil || !slices.Equal(next.Shape, []int{1, 3, start + n, 64}) || len(next.F) != 3*(start+n)*64 {
+				t.Fatalf("step %d invalid cache %s, expected %d positions", step, k, start+n)
+			}
+			for h := 0; h < 3; h++ {
+				off := h * (start + n) * 64
+				if !slices.Equal(prev.F[h*start*64:(h+1)*start*64], next.F[off:off+start*64]) {
+					t.Fatalf("step %d cache prefix changed for %s head %d", step, k, h)
+				}
+			}
+			cacheBytes += 4 * len(next.F)
+			past[k] = next
 		}
+		t.Logf("smol,%d,%d,%d,%d,%d", step, start+n, cacheBytes, elapsed.Nanoseconds(), order[0])
 		start += n
 		feed = []int{order[0]}
 	}

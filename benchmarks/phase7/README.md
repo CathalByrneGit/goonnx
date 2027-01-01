@@ -1,5 +1,7 @@
 # Phase 7 progress
 
+See the [SmolLM2 chat replay](smolchat/README.md) for supplemental INT4, decode latency and KV-cache checks.
+
 See the [balanced GELU and MaxPool results](pool3/README.md) for the latest single-host studies.
 
 See the [40-call default screen and post-merge MiniLM replay](default5/README.md) for updated measurements.
