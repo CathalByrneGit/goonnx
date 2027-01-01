@@ -71,18 +71,24 @@ func opRotaryEmbedding(n *node, in []*Tensor) ([]*Tensor, error) {
 				} else {
 					base = ((b*seq+s)*heads + h) * head
 				}
-				v := out.F[base : base+rot]
-				for i := 0; i < half; i++ {
-					ia, ib := i, i+half
-					if interleaved {
-						ia, ib = 2*i, 2*i+1
-					}
-					a, bb := v[ia], v[ib]
-					v[ia] = a*c[i] - bb*sn[i]
-					v[ib] = bb*c[i] + a*sn[i]
-				}
+				rotateHalf(out.F[base:base+rot], c, sn, interleaved)
 			}
 		}
 	}
 	return []*Tensor{out}, nil
+}
+
+// rotateHalf applies rotary position embedding in place to v (length
+// 2·len(c)): pairs are (i, i+half), or neighbours when interleaved.
+func rotateHalf(v, c, sn []float32, interleaved bool) {
+	half := len(c)
+	for i := 0; i < half; i++ {
+		ia, ib := i, i+half
+		if interleaved {
+			ia, ib = 2*i, 2*i+1
+		}
+		a, bb := v[ia], v[ib]
+		v[ia] = a*c[i] - bb*sn[i]
+		v[ib] = bb*c[i] + a*sn[i]
+	}
 }

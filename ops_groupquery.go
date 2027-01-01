@@ -14,8 +14,10 @@ func init() { reg("com.microsoft::GroupQueryAttention", opGroupQueryAttention) }
 // Inputs: query [B,S,Nq*H], key and value [B,S,Nkv*H], past_key and
 // past_value [B,Nkv,P,H], seqlens_k [B] (total length − 1) and
 // total_sequence_length. Outputs: [B,S,Nq*H], present_key and present_value
-// [B,Nkv,P+S,H]. Packed QKV, rotary inside the operator, local windows,
-// softcap and the optional inputs after total_sequence_length are rejected.
+// [B,Nkv,P+S,H]. With do_rotary, inputs 7 and 8 are the cos and sin caches
+// [max positions, rotary/2] and query and new keys are rotated at positions
+// past+s. Packed QKV, local windows, softcap and later optional inputs are
+// rejected.
 func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	nq, nkv := int(n.attrInt("num_heads", 0)), int(n.attrInt("kv_num_heads", 0))
 	switch {
@@ -25,12 +27,18 @@ func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 		return nil, fmt.Errorf("local_window_size not supported")
 	case n.attrFloat("softcap", 0) != 0:
 		return nil, fmt.Errorf("softcap not supported")
-	case n.attrInt("do_rotary", 0) != 0:
-		return nil, fmt.Errorf("do_rotary not supported")
 	case len(in) < 7 || in[0] == nil || in[1] == nil || in[2] == nil || in[5] == nil:
 		return nil, fmt.Errorf("expected separate query, key, value and seqlens_k (packed QKV not supported)")
 	}
-	for _, t := range in[7:] {
+	rotary := n.attrInt("do_rotary", 0) != 0
+	extra := 7
+	if rotary {
+		if len(in) < 9 || in[7] == nil || in[8] == nil {
+			return nil, fmt.Errorf("do_rotary needs cos_cache and sin_cache inputs")
+		}
+		extra = 9
+	}
+	for _, t := range in[extra:] {
 		if t != nil {
 			return nil, fmt.Errorf("optional inputs after total_sequence_length not supported")
 		}
@@ -60,6 +68,12 @@ func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 	for b := 0; b < batch; b++ {
 		if int(seqlens.I[b])+1 != total {
 			return nil, fmt.Errorf("seqlens_k %d does not match past %d plus %d new tokens (padded batches not supported)", seqlens.I[b], past, seq)
+		}
+	}
+	if rotary {
+		var err error
+		if q, k, err = gqaRotate(q, k, in[7], in[8], nq, nkv, head, past, n.attrInt("rotary_interleaved", 0) != 0); err != nil {
+			return nil, err
 		}
 	}
 	scale := float64(n.attrFloat("scale", 0))
@@ -124,4 +138,36 @@ func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 		}
 	})
 	return []*Tensor{out, presK, presV}, nil
+}
+
+// gqaRotate returns rotated copies of query and key; token s of the new
+// tokens sits at position past+s.
+func gqaRotate(q, k, cosC, sinC *Tensor, nq, nkv, head, past int, interleaved bool) (*Tensor, *Tensor, error) {
+	if len(cosC.Shape) != 2 || !equalShape(cosC.Shape, sinC.Shape) {
+		return nil, nil, fmt.Errorf("cos and sin caches must share a 2-D shape")
+	}
+	maxPos, half := cosC.Shape[0], cosC.Shape[1]
+	if 2*half > head {
+		return nil, nil, fmt.Errorf("rotary width %d exceeds head size %d", 2*half, head)
+	}
+	batch, seq := q.Shape[0], q.Shape[1]
+	if past+seq > maxPos {
+		return nil, nil, fmt.Errorf("position %d outside the cache of %d", past+seq-1, maxPos)
+	}
+	rq, rk := newFloatRaw(q.Shape...), newFloatRaw(k.Shape...)
+	copy(rq.F, q.F)
+	copy(rk.F, k.F)
+	for b := 0; b < batch; b++ {
+		for s := 0; s < seq; s++ {
+			p := past + s
+			c, sn := cosC.F[p*half:(p+1)*half], sinC.F[p*half:(p+1)*half]
+			for h := 0; h < nq; h++ {
+				rotateHalf(rq.F[((b*seq+s)*nq+h)*head:][:2*half], c, sn, interleaved)
+			}
+			for h := 0; h < nkv; h++ {
+				rotateHalf(rk.F[((b*seq+s)*nkv+h)*head:][:2*half], c, sn, interleaved)
+			}
+		}
+	}
+	return rq, rk, nil
 }
