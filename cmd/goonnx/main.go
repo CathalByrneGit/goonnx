@@ -17,6 +17,7 @@ import (
 	"time"
 
 	onnx "github.com/CathalByrneGit/goonnx"
+	"github.com/CathalByrneGit/goonnx/internal/imagein"
 )
 
 const usage = `goonnx - pure-Go ONNX runtime
@@ -354,32 +355,9 @@ func imageInput(path string, info onnx.IOInfo, norm string, bgr bool) (*onnx.Ten
 	if err != nil {
 		return nil, err
 	}
-	b := img.Bounds()
-	h, w := b.Dy(), b.Dx()
+	o := imagein.Options{Norm: norm, BGR: bgr}
 	if len(info.Dims) == 4 && info.Dims[2].Value > 0 && info.Dims[3].Value > 0 {
-		h, w = int(info.Dims[2].Value), int(info.Dims[3].Value)
+		o.Height, o.Width = int(info.Dims[2].Value), int(info.Dims[3].Value)
 	}
-	mean, std := [3]float32{0, 0, 0}, [3]float32{1, 1, 1}
-	switch norm {
-	case "imagenet":
-		mean, std = [3]float32{0.485, 0.456, 0.406}, [3]float32{0.229, 0.224, 0.225}
-	case "signed":
-		mean, std = [3]float32{0.5, 0.5, 0.5}, [3]float32{0.5, 0.5, 0.5}
-	}
-	t := onnx.NewFloat(1, 3, h, w)
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ { // nearest-neighbour resize
-			sx := b.Min.X + x*b.Dx()/w
-			sy := b.Min.Y + y*b.Dy()/h
-			r, g, bb, _ := img.At(sx, sy).RGBA()
-			px := [3]float32{float32(r>>8) / 255, float32(g>>8) / 255, float32(bb>>8) / 255}
-			if bgr {
-				px[0], px[2] = px[2], px[0]
-			}
-			for c := 0; c < 3; c++ {
-				t.F[c*h*w+y*w+x] = (px[c] - mean[c]) / std[c]
-			}
-		}
-	}
-	return t, nil
+	return imagein.Tensor(img, o)
 }

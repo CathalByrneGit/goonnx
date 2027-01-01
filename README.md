@@ -4,6 +4,8 @@
 
 A pure-Go ONNX inference runtime and CLI. It has no cgo and no `libonnxruntime`, so it builds as a single static binary for Linux, macOS and Windows on amd64 and arm64.
 
+**[Try it in your browser](https://cathalbyrnegit.github.io/goonnx/)**: draw a digit, read a line of text, or load your own model. Nothing is uploaded.
+
 ```sh
 go install github.com/CathalByrneGit/goonnx/cmd/goonnx@latest
 ```
@@ -35,7 +37,7 @@ A loaded `Model` is immutable and safe to call `Run` on from several goroutines.
 - **Loader:** a hand-written protobuf decoder for `onnx.proto`, so no generated code is needed. It supports external data and FP16, BF16, FP64 and integer weights. External initializer files must be regular files within the model directory. See the [loading benchmarks](benchmarks/external/README.md).
 - **Optimiser:** constant folding, Conv+BatchNorm folding, and conv epilogue fusion (per-channel affine chains plus Relu/HardSwish/Sigmoid/HardSigmoid/LeakyRelu/Clip).
 - **Memory:** intermediate tensors are recycled through a buffer pool as soon as nothing can read them, so a run allocates little beyond its outputs. Free buffers are kept for later runs up to 512 MB; `goonnx.SetBufferPoolLimit` changes that (0 turns it off).
-- **Kernels:** packed-panel SGEMM with AVX2/FMA on amd64, NEON on arm64 (Go assembly), and a portable Go fallback (`-tags purego` forces it). Small batches use SIMD matrix-vector kernels. Eligible convolutions with horizontal stride 1 lower patches directly into 16-column panels. Other shapes use blocked im2col or dedicated depthwise and pointwise paths.
+- **Kernels:** packed-panel SGEMM with AVX2/FMA on amd64, NEON on arm64 (Go assembly), and a portable Go fallback (`-tags purego` forces it). WebAssembly builds with `GOEXPERIMENT=simd` use a 128-bit SIMD kernel that matches the portable one bit for bit ([notes](benchmarks/WASM.md)). Small batches use SIMD matrix-vector kernels. Eligible convolutions with horizontal stride 1 lower patches directly into 16-column panels. Other shapes use blocked im2col or dedicated depthwise and pointwise paths.
 - **Operators** include Conv, ConvTranspose, MatMul, Gemm, LSTM, GRU, RNN (bidirectional, sequence lengths, peepholes), DepthToSpace, pooling, Resize, Softmax, LayerNorm, reductions, the usual elementwise and shape ops, and more. Run `goonnx ops` for the full list.
 
 The test suite includes stored ONNX Runtime references, concurrent model calls and comparisons between accelerated and portable implementations. Convolution supports one or two spatial dimensions. Control flow includes If. Loop and Scan remain unsupported.
@@ -83,6 +85,17 @@ go test -run '^$' -bench BenchmarkInference -benchmem -cpu 1,4 -count 5
 The MatMul benchmarks include fused bias and graph execution. Convolution and attention time the operators directly. Model setup and weight preparation are outside the timed loops.
 
 [Benchmark results and reproduction instructions](PERFORMANCE.md) cover the default kernels and ONNX Runtime comparisons.
+
+## WebAssembly
+
+goonnx builds for WebAssembly with no changes. Go's experimental SIMD package adds a 128-bit matrix kernel that gives the same results as the portable one, bit for bit, at roughly twice the speed:
+
+```sh
+GOOS=js GOARCH=wasm GOEXPERIMENT=simd go build -o goonnx.wasm ./cmd/goonnx
+make test-wasm   # the package tests under Node, with and without SIMD
+```
+
+The [browser demo](demo/) runs goonnx in a Web Worker. Build it with `demo/models/fetch.sh` then `make demo`, which writes static files to `bin/site`. `make demo-e2e` runs its browser tests. [WebAssembly notes](benchmarks/WASM.md) cover speed and accuracy.
 
 ## Licence
 
