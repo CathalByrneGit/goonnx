@@ -61,3 +61,13 @@ class Phase7Checks(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(self.rows, self.hashes)
         self.assertEqual(len(summarize(mini, self.hashes, minilm_only=True)), 1)
+
+    def test_isolated_ocr_requires_both_models(self):
+        rows = [r for r in self.rows if r["model"] in ("rec", "det")]
+        result = summarize(rows, self.hashes, ocr_only=True)
+        self.assertEqual([x[0] for x in result], ["ocr"])
+        for bad in (self.rows, rows[:-1], [r for r in rows if r["model"] == "rec"]):
+            with self.assertRaises(ValueError):
+                summarize(bad, self.hashes, ocr_only=True)
+        with self.assertRaises(ValueError):
+            summarize(rows, self.hashes)

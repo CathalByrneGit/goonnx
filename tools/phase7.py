@@ -11,8 +11,14 @@ FAMILIES = {"vision": ("mobile", "resnet"), "ocr": ("rec", "det"),
             "embeddings": ("minilm",), "speech": ("silero",)}
 
 
-def summarize(rows, hashes, *, minilm_only=False):
-    families = {"embeddings": ("minilm",)} if minilm_only else FAMILIES
+def summarize(rows, hashes, *, minilm_only=False, ocr_only=False):
+    if minilm_only and ocr_only:
+        raise ValueError("choose one isolated comparison")
+    families = FAMILIES
+    if minilm_only:
+        families = {"embeddings": FAMILIES["embeddings"]}
+    elif ocr_only:
+        families = {"ocr": FAMILIES["ocr"]}
     config = set()
     lengths = set()
     grouped = {m: [] for family in families.values() for m in family}
@@ -41,7 +47,7 @@ def summarize(rows, hashes, *, minilm_only=False):
         grouped[model].append((r["round"], np.log(values[1]/values[0])))
     if len(config) != 1:
         raise ValueError("mixed configurations")
-    rounds = len(grouped["minilm"])
+    rounds = len(next(iter(grouped.values())))
     if rounds < 6 or rounds % 2:
         raise ValueError("need at least six balanced rounds")
     rng = np.random.default_rng(42)
@@ -66,13 +72,15 @@ def summarize(rows, hashes, *, minilm_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
-    parser.add_argument("--minilm-only", action="store_true", help="separate follow-up, excluded from family results")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--ocr-only", action="store_true", help="require both OCR models in a separate log")
+    scope.add_argument("--minilm-only", action="store_true", help="separate follow-up, excluded from family results")
     args = parser.parse_args()
     manifest = Path(__file__).resolve().parents[1] / "benchmarks/models.sha256"
     hashes = {Path(name).stem: digest for digest, name in
               (line.split() for line in manifest.read_text().splitlines())}
     with args.log.open() as f:
-        results = summarize(map(json.loads, f), hashes, minilm_only=args.minilm_only)
+        results = summarize(map(json.loads, f), hashes, minilm_only=args.minilm_only, ocr_only=args.ocr_only)
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow(["family", "median_ratio", "p95_ratio", "median_upper95", "p95_upper95"])
     out.writerows(results)
