@@ -23,6 +23,17 @@ class Phase7Checks(unittest.TestCase):
         np.testing.assert_allclose(results[0][1:], [0.5]*4)
         np.testing.assert_allclose(results[-1][1:], [1.0]*4)
 
+    def test_model_breakdown(self):
+        results = summarize(self.rows, self.hashes, by_model=True)
+        self.assertEqual([r[0] for r in results], list(self.hashes))
+        np.testing.assert_allclose(results[0][1:], [0.25]*4)
+        np.testing.assert_allclose(results[1][1:], [1.0]*4)
+        with self.assertRaises(ValueError):
+            summarize(self.rows[6:], self.hashes, by_model=True)
+        ocr = [r for r in self.rows if r["model"] in ("rec", "det")]
+        self.assertEqual([r[0] for r in summarize(ocr, self.hashes, ocr_only=True, by_model=True)],
+                         ["rec", "det"])
+
     def test_reject_incomplete_or_duplicate_pairs(self):
         for rows in (self.rows[:-1], self.rows[:-1] + [self.rows[-2]]):
             with self.assertRaises(ValueError):
