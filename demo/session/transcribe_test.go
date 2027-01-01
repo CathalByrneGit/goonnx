@@ -177,3 +177,18 @@ func TestTranscribeBeforeLoad(t *testing.T) {
 		t.Fatal("transcribed without a model")
 	}
 }
+
+// Tokens for raw bytes (<0xNN>) join into characters, as Japanese, Korean,
+// Chinese and Greek transcripts need.
+func TestSpeechBytePieces(t *testing.T) {
+	m := &speechModel{pieces: []string{"<0xE3>", "<0x81>", "<0x82>", "▁hi", "<|en|>"}, special: []bool{false, false, false, false, true}}
+	var u utf8Stream
+	var got string
+	for id := range m.pieces {
+		got += u.push(m.piece(id))
+	}
+	got += u.flush()
+	if got != "あ hi" {
+		t.Fatalf("got %q, want %q", got, "あ hi")
+	}
+}
