@@ -25,7 +25,12 @@ jobs:
         run: go test ./...
       - name: Test the portable kernels
         run: go test -tags purego ./...
-      - name: Fetch the demo's text model
+      - name: Cache the demo's models
+        uses: actions/cache@v4
+        with:
+          path: demo/models/fetched
+          key: demo-models-${{ hashFiles('demo/models/fetch.sh') }}
+      - name: Fetch the demo's text and chat models
         run: demo/models/fetch.sh
       - name: Test in WebAssembly
         run: make test-wasm

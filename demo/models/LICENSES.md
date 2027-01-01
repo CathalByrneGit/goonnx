@@ -1,6 +1,6 @@
 # Models in the browser demo
 
-The demo uses two models made by others. goonnx itself is under the MIT licence in [LICENSE](../../LICENSE).
+The demo uses three models made by others. goonnx itself is under the MIT licence in [LICENSE](../../LICENSE).
 
 ## Digit model: `mnist.onnx`
 
@@ -32,6 +32,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Chat model: SmolLM2-135M-Instruct, `model_q4f16.onnx`
+
+- **What it is:** a small instruction-tuned language model by Hugging Face, with 4-bit weights, as published in ONNX by Hugging Face.
+- **Source:** [`HuggingFaceTB/SmolLM2-135M-Instruct`](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct), revision `12fd25f77366fa6b3b4b768ec3050bf629380bac`: `onnx/model_q4f16.onnx` and `tokenizer.json`.
+- **SHA-256:** model `9358cd4ce037c304621f8c194a525607ae7c5ea73239fcae4c21bd02f2e34ff7`, tokenizer `9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c`
+- **Licence:** Apache License 2.0 (copyright Hugging Face). The demo does not host these files: the page downloads them from Hugging Face when the visitor asks. The Apache License text is under the text model, below.
 
 ## Text model: `ch_PP-OCRv3_rec_infer.onnx`
 

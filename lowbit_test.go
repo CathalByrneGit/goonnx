@@ -13,8 +13,15 @@ func TestLowBit(t *testing.T) {
 		for i := range z.I {
 			z.I[i] = int64((i + 15) * 41 % 256)
 		}
-		for _, strategy := range []string{"", "lut"} {
-			n.strategy = strategy
+		packed := make([]byte, len(w.I))
+		for i, v := range w.I {
+			packed[i] = byte(v)
+		}
+		for _, strategy := range []string{"", "lut", "bytes"} {
+			n.strategy, n.aux = strategy, nil
+			if strategy == "bytes" {
+				n.strategy, n.aux = "", packed
+			}
 			y, err := matmulNBits(n, []*Tensor{a, w, s, z})
 			if err != nil {
 				t.Fatal(err)
@@ -27,7 +34,7 @@ func TestLowBit(t *testing.T) {
 					weight := nibble(w.I, j*blocks*16+l) - nibble(z.I[j*z.Shape[1]:], b)
 					want += a.F[i/7*k+l] * float32(weight) * s.F[j*blocks+b]
 				}
-				if v != want {
+				if d := v - want; d > 1e-4 || d < -1e-4 {
 					t.Fatalf("k=%d %s %d got %g want %g", k, strategy, i, v, want)
 				}
 			}

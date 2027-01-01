@@ -19,7 +19,7 @@ module.exports = defineConfig({
     acceptDownloads: true,
   },
   webServer: {
-    command: `node serve.js ${port} ../../bin/site`,
+    command: `node serve.js ${port} ../../bin/site ../models/fetched/smol`,
     url: `http://127.0.0.1:${port}/goonnx/`,
     reuseExistingServer: !process.env.CI,
   },
