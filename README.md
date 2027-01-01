@@ -56,7 +56,7 @@ The CLI samples worker counts up to GOMAXPROCS. Set `-threads N` before the comm
 
 The default plan path for `tune` is `model.onnx.goonnx.json`. Choose a fresh file for each run. Plans are loaded explicitly with `-plan`. They are specific to model contents, input dimensions, runtime, CPU architecture, SIMD kernel and worker configuration. Linux also checks the CPU model when available. Regenerate profiles after hardware or runtime changes. Use trusted profiles and check accuracy on held-out data before deployment. Validation covers the supplied inputs only.
 
-Library callers can use `plan, err := m.Tune(feeds, 7)` followed by `optimized, err := m.WithTuning(plan, feeds)`. The library uses the current thread count. Both methods leave the original model unchanged. A tuned model falls back to default kernels for new input shapes. The plan can be stored with `encoding/json`.
+Library callers can use `plan, err := m.Tune(feeds, 7)` followed by `optimized, err := m.WithTuning(plan, feeds)`. The library uses the current thread count. Both methods leave the original model unchanged. A tuned model falls back to default kernels for new input shapes or a changed worker budget. Plan.Trials records local timing and rejection decisions. Plan.Rejection explains a whole-model rejection. See the [held-out tuning screen](benchmarks/phase8/README.md). The plan can be stored with `encoding/json`.
 
 ## Numeric formats
 

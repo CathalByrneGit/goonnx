@@ -59,13 +59,14 @@ type opFunc func(n *node, in []*Tensor) ([]*Tensor, error)
 // Model is a loaded, optimised ONNX graph. It is immutable after loading and
 // safe for concurrent Run calls.
 type Model struct {
-	source      [32]byte
-	original    *Model
-	tunedShapes [][]int
-	Producer    string
-	Opset       int64
-	Inputs      []IOInfo
-	Outputs     []IOInfo
+	source       [32]byte
+	original     *Model
+	tunedShapes  [][]int
+	tunedThreads int
+	Producer     string
+	Opset        int64
+	Inputs       []IOInfo
+	Outputs      []IOInfo
 	// Metadata holds the model's metadata_props, e.g. the character set of
 	// an OCR model ("character").
 	Metadata map[string]string
@@ -417,7 +418,7 @@ func (m *Model) RunConsumingKVCache(inputs map[string]*Tensor) (map[string]*Tens
 }
 
 func (m *Model) executeCache(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor), reuseKV, consumeGQA bool) (map[string]*Tensor, error) {
-	if m.original != nil && !m.matches(inputs, m.tunedShapes) {
+	if m.original != nil && (m.tunedThreads != threads() || !m.matches(inputs, m.tunedShapes)) {
 		return m.original.executeCache(inputs, prof, nil, reuseKV, consumeGQA)
 	}
 	vals := append([]*Tensor(nil), m.plan.initial...)

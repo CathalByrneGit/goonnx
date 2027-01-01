@@ -1,0 +1,418 @@
+{
+  "CalibrationNS": 393691089,
+  "Plan": {
+    "Key": "v1/6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452/526/go1.26.1/linux/amd64 model name\t: AMD EPYC 9V74 80-Core Processor/avx2+fma/1",
+    "Threads": 1,
+    "Shapes": [
+      [
+        1,
+        64
+      ],
+      [
+        1,
+        64
+      ],
+      [
+        1,
+        64
+      ]
+    ],
+    "Choices": {
+      "297": "unpacked",
+      "378": "unpacked"
+    },
+    "Tested": 36,
+    "Trials": [
+      {
+        "Node": 44,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 195539,
+        "CandidateNS": 261367
+      },
+      {
+        "Node": 54,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 210020,
+        "CandidateNS": 284351
+      },
+      {
+        "Node": 63,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 194087,
+        "CandidateNS": 270560
+      },
+      {
+        "Node": 93,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 317480,
+        "CandidateNS": 533188
+      },
+      {
+        "Node": 104,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 941252,
+        "CandidateNS": 1364939
+      },
+      {
+        "Node": 110,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 790129,
+        "CandidateNS": 1175949
+      },
+      {
+        "Node": 125,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 201088,
+        "CandidateNS": 284360
+      },
+      {
+        "Node": 135,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 258742,
+        "CandidateNS": 307775
+      },
+      {
+        "Node": 144,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 210231,
+        "CandidateNS": 288496
+      },
+      {
+        "Node": 174,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 224733,
+        "CandidateNS": 300123
+      },
+      {
+        "Node": 185,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 958237,
+        "CandidateNS": 1631513
+      },
+      {
+        "Node": 191,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 813493,
+        "CandidateNS": 1034820
+      },
+      {
+        "Node": 206,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 206676,
+        "CandidateNS": 249769
+      },
+      {
+        "Node": 216,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 275637,
+        "CandidateNS": 313804
+      },
+      {
+        "Node": 225,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 251482,
+        "CandidateNS": 269358
+      },
+      {
+        "Node": 255,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 194077,
+        "CandidateNS": 249509
+      },
+      {
+        "Node": 266,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 1264540,
+        "CandidateNS": 2077161
+      },
+      {
+        "Node": 272,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 833793,
+        "CandidateNS": 1577293
+      },
+      {
+        "Node": 287,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 242118,
+        "CandidateNS": 281567
+      },
+      {
+        "Node": 297,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "selected locally",
+        "DefaultNS": 323418,
+        "CandidateNS": 271261
+      },
+      {
+        "Node": 306,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 244762,
+        "CandidateNS": 234877
+      },
+      {
+        "Node": 336,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 195659,
+        "CandidateNS": 284160
+      },
+      {
+        "Node": 347,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 984226,
+        "CandidateNS": 1558795
+      },
+      {
+        "Node": 353,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 1012618,
+        "CandidateNS": 1305531
+      },
+      {
+        "Node": 368,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 198884,
+        "CandidateNS": 335466
+      },
+      {
+        "Node": 378,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "selected locally",
+        "DefaultNS": 260816,
+        "CandidateNS": 236790
+      },
+      {
+        "Node": 387,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 198343,
+        "CandidateNS": 244552
+      },
+      {
+        "Node": 417,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 201949,
+        "CandidateNS": 315236
+      },
+      {
+        "Node": 428,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 978297,
+        "CandidateNS": 1532707
+      },
+      {
+        "Node": 434,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 1002202,
+        "CandidateNS": 1227345
+      },
+      {
+        "Node": 449,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 234416,
+        "CandidateNS": 326883
+      },
+      {
+        "Node": 459,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 257190,
+        "CandidateNS": 306984
+      },
+      {
+        "Node": 468,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 193777,
+        "CandidateNS": 277650
+      },
+      {
+        "Node": 498,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 219715,
+        "CandidateNS": 290770
+      },
+      {
+        "Node": 509,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 1066788,
+        "CandidateNS": 1659985
+      },
+      {
+        "Node": 515,
+        "Op": "MatMul",
+        "Mode": "unpacked",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 1069431,
+        "CandidateNS": 1380862
+      }
+    ]
+  },
+  "Pairs": [
+    {
+      "Seed": 50,
+      "DefaultNS": 48633960,
+      "TunedNS": 52370966
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 48891661,
+      "TunedNS": 56768549
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 54670987,
+      "TunedNS": 55296919
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 52976502,
+      "TunedNS": 48137906
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 49243055,
+      "TunedNS": 53158371
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 48376108,
+      "TunedNS": 46437922
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 59231572,
+      "TunedNS": 52170189
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 43299741,
+      "TunedNS": 47513112
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 48802879,
+      "TunedNS": 49172396
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 52617751,
+      "TunedNS": 46192640
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 44807571,
+      "TunedNS": 54376863
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 42858839,
+      "TunedNS": 45218440
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 44535609,
+      "TunedNS": 43551444
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 45058121,
+      "TunedNS": 47005291
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 46318706,
+      "TunedNS": 43589451
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 54295882,
+      "TunedNS": 47207711
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 49963916,
+      "TunedNS": 43068920
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 49233897,
+      "TunedNS": 52403559
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 50988532,
+      "TunedNS": 47921666
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 46619531,
+      "TunedNS": 67064680
+    }
+  ]
+}

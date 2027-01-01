@@ -13,11 +13,21 @@ import (
 // Tuning is a JSON-compatible set of choices for a particular model,
 // machine and input shape. The default kernels remain available.
 type Tuning struct {
-	Key     string
-	Threads int
-	Shapes  [][]int
-	Choices map[int]string
-	Tested  int
+	Key       string
+	Threads   int
+	Shapes    [][]int
+	Choices   map[int]string
+	Tested    int
+	Trials    []KernelTrial `json:",omitempty"`
+	Rejection string        `json:",omitempty"`
+}
+
+// KernelTrial records local calibration before whole-graph validation.
+// Durations are nanoseconds. Untimed alternatives have zero durations.
+type KernelTrial struct {
+	Node                   int
+	Op, Mode, Decision     string
+	DefaultNS, CandidateNS int64
 }
 
 func (m *Model) tuningKey() string {
@@ -124,6 +134,7 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 			return
 		}
 		var options []*node
+		var trials []int
 		for _, mode := range m.candidates(n) {
 			if n.opType == "Conv" {
 				p, err := convGeometry(n, in[0].Shape, in[1].Shape, false)
@@ -144,9 +155,18 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 			c := m.variant(n, mode)
 			y, err := c.fn(c, in)
 			plan.Tested++
-			if err == nil && len(y) == 1 && equivalent(out[0], y[0]) {
+			trial := KernelTrial{Node: i, Op: n.opType, Mode: mode}
+			switch {
+			case err != nil:
+				trial.Decision = "execution failed"
+			case len(y) != 1 || !equivalent(out[0], y[0]):
+				trial.Decision = "output mismatch"
+			default:
+				trial.Decision = "timing incomplete"
+				trials = append(trials, len(plan.Trials))
 				options = append(options, c)
 			}
+			plan.Trials = append(plan.Trials, trial)
 		}
 		if len(options) == 0 {
 			return
@@ -161,7 +181,7 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 				start := time.Now()
 				y, err := c.fn(c, in)
 				elapsed := time.Since(start)
-				if err != nil || len(y) != 1 {
+				if err != nil || len(y) != 1 || y[0] == nil {
 					return
 				}
 				times[idx] = append(times[idx], elapsed)
@@ -169,11 +189,18 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 				putFloats(y[0].F)
 			}
 		}
-		best := 0
-		for j, t := range times {
-			slices.Sort(t)
-			if t[samples/2] < times[best][samples/2]*95/100 {
-				best = j
+		best := selectKernel(times)
+		for j, index := range trials {
+			t := &plan.Trials[index]
+			t.DefaultNS = times[0][samples/2].Nanoseconds()
+			t.CandidateNS = times[j+1][samples/2].Nanoseconds()
+			switch {
+			case j+1 == best:
+				t.Decision = "selected locally"
+			case t.CandidateNS*100 > t.DefaultNS*95:
+				t.Decision = "below 5% improvement"
+			default:
+				t.Decision = "another candidate won"
 			}
 		}
 		if best > 0 {
@@ -195,6 +222,7 @@ func (m *Model) Tune(feeds map[string]*Tensor, samples int) (Tuning, error) {
 	for key, v := range ref {
 		if !equivalent(v, result[key]) {
 			clear(plan.Choices)
+			plan.Rejection = "whole-model output mismatch"
 			break
 		}
 	}
@@ -209,6 +237,7 @@ func (m *Model) WithTuning(plan Tuning, feeds map[string]*Tensor) (*Model, error
 	}
 	clone := *m
 	clone.original = m
+	clone.tunedThreads = plan.Threads
 	clone.nodes = slices.Clone(m.nodes)
 	for _, s := range plan.Shapes {
 		clone.tunedShapes = append(clone.tunedShapes, slices.Clone(s))
@@ -227,4 +256,21 @@ func (m *Model) WithTuning(plan Tuning, feeds map[string]*Tensor) (*Model, error
 		clone.nodes[i] = m.variant(m.nodes[i], mode)
 	}
 	return &clone, nil
+}
+
+// Compare the fastest alternative to the default once. Requiring a fresh
+// 5% gain at each step makes the result depend on enumeration order.
+func selectKernel(times [][]time.Duration) int {
+	best := 0
+	mid := len(times[0]) / 2
+	for i, t := range times {
+		slices.Sort(t)
+		if t[mid] < times[best][mid] {
+			best = i
+		}
+	}
+	if times[best][mid]*100 <= times[0][mid]*95 {
+		return best
+	}
+	return 0
 }

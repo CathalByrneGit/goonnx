@@ -1,0 +1,196 @@
+{
+  "CalibrationNS": 446815361,
+  "Plan": {
+    "Key": "v1/d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9/107/go1.26.1/linux/amd64 model name\t: AMD EPYC 9V74 80-Core Processor/avx2+fma/1",
+    "Threads": 1,
+    "Shapes": [
+      [
+        1,
+        3,
+        320,
+        320
+      ]
+    ],
+    "Choices": {
+      "77": "panels",
+      "83": "panels"
+    },
+    "Tested": 9,
+    "Trials": [
+      {
+        "Node": 71,
+        "Op": "Conv",
+        "Mode": "winograd",
+        "Decision": "output mismatch",
+        "DefaultNS": 0,
+        "CandidateNS": 0
+      },
+      {
+        "Node": 77,
+        "Op": "Conv",
+        "Mode": "panels",
+        "Decision": "selected locally",
+        "DefaultNS": 632075,
+        "CandidateNS": 461222
+      },
+      {
+        "Node": 77,
+        "Op": "Conv",
+        "Mode": "winograd",
+        "Decision": "output mismatch",
+        "DefaultNS": 0,
+        "CandidateNS": 0
+      },
+      {
+        "Node": 83,
+        "Op": "Conv",
+        "Mode": "panels",
+        "Decision": "selected locally",
+        "DefaultNS": 2557793,
+        "CandidateNS": 1431066
+      },
+      {
+        "Node": 83,
+        "Op": "Conv",
+        "Mode": "winograd",
+        "Decision": "output mismatch",
+        "DefaultNS": 0,
+        "CandidateNS": 0
+      },
+      {
+        "Node": 89,
+        "Op": "Conv",
+        "Mode": "im2col",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 5151178,
+        "CandidateNS": 10993878
+      },
+      {
+        "Node": 89,
+        "Op": "Conv",
+        "Mode": "winograd",
+        "Decision": "output mismatch",
+        "DefaultNS": 0,
+        "CandidateNS": 0
+      },
+      {
+        "Node": 99,
+        "Op": "Conv",
+        "Mode": "im2col",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 5296553,
+        "CandidateNS": 11388451
+      },
+      {
+        "Node": 99,
+        "Op": "Conv",
+        "Mode": "winograd",
+        "Decision": "below 5% improvement",
+        "DefaultNS": 5296553,
+        "CandidateNS": 16024758
+      }
+    ]
+  },
+  "Pairs": [
+    {
+      "Seed": 50,
+      "DefaultNS": 52494229,
+      "TunedNS": 47343803
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 83265240,
+      "TunedNS": 47253359
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 62932381,
+      "TunedNS": 52778239
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 58271393,
+      "TunedNS": 46582737
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 64185469,
+      "TunedNS": 63414679
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 58074872,
+      "TunedNS": 65727620
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 68293694,
+      "TunedNS": 59652491
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 95387335,
+      "TunedNS": 115248291
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 50359954,
+      "TunedNS": 46314451
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 48295451,
+      "TunedNS": 47903090
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 47520213,
+      "TunedNS": 48897651
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 50605487,
+      "TunedNS": 48361147
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 52252543,
+      "TunedNS": 52527679
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 65010134,
+      "TunedNS": 66649853
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 58251263,
+      "TunedNS": 48285085
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 67043360,
+      "TunedNS": 57237583
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 69166799,
+      "TunedNS": 65251411
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 51333510,
+      "TunedNS": 55332529
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 50289894,
+      "TunedNS": 45657335
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 51234320,
+      "TunedNS": 53975853
+    }
+  ]
+}

@@ -92,7 +92,8 @@ func tuneModel(m *onnx.Model, feeds map[string]*onnx.Tensor, runs, workers int, 
 	if err != nil {
 		return err
 	}
-	if after >= base {
+	if after >= base && len(plan.Choices) > 0 {
+		plan.Rejection = "no whole-model median improvement"
 		clear(plan.Choices)
 	}
 	data, err := json.MarshalIndent(plan, "", "  ")

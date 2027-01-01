@@ -2,7 +2,9 @@ package goonnx
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestTuningRoundTrip(t *testing.T) {
@@ -17,6 +19,9 @@ func TestTuningRoundTrip(t *testing.T) {
 	if err != nil || p.Tested != 1 {
 		t.Fatal(p, err)
 	}
+	if len(p.Trials) != 1 || p.Trials[0].Mode != "unpacked" || p.Trials[0].Decision == "" || p.Trials[0].DefaultNS <= 0 || p.Trials[0].CandidateNS <= 0 {
+		t.Fatalf("missing trial evidence: %+v", p.Trials)
+	}
 	p.Choices[0] = "unpacked"
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -29,6 +34,9 @@ func TestTuningRoundTrip(t *testing.T) {
 	tuned, err := m.WithTuning(saved, feeds)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Trials, p.Trials) {
+		t.Fatal("trial records lost in JSON")
 	}
 	if tuned.nodes[0].packed != nil || m.nodes[0].packed == nil {
 		t.Fatal("shared node mutated")
@@ -94,4 +102,48 @@ func TestPartialPanelPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkKernel(t, got["Y"].F, want["Y"].F)
+}
+
+func TestKernelSelection(t *testing.T) {
+	for _, tc := range []struct {
+		a, b time.Duration
+		want int
+	}{
+		{94, 92, 2}, {92, 94, 1}, {96, 95, 2}, {96, 97, 0}, {95, 95, 1},
+	} {
+		times := [][]time.Duration{{101, 99, 100}, {tc.a, 150, 1}, {1, tc.b, 150}}
+		if got := selectKernel(times); got != tc.want {
+			t.Errorf("%v got %d want %d", tc, got, tc.want)
+		}
+	}
+}
+
+func TestTunedWorkerFallback(t *testing.T) {
+	defer maxThreads.Store(maxThreads.Load())
+	SetThreads(1)
+	m := matmulAddModel(false)
+	m.consts["W"] = benchTensor(128, 128)
+	m.consts["b"] = benchTensor(128)
+	m.fuse()
+	m.prepare()
+	m.computeLastUse()
+	feeds := map[string]*Tensor{"X": benchTensor(2, 128)}
+	plan := Tuning{Key: m.tuningKey(), Threads: 1, Shapes: [][]int{{2, 128}}, Choices: map[int]string{0: "unpacked"}}
+	tuned, err := m.WithTuning(plan, feeds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	fn := tuned.nodes[0].fn
+	tuned.nodes[0].fn = func(n *node, in []*Tensor) ([]*Tensor, error) { called = true; return fn(n, in) }
+	for _, budget := range []int{2, 1} {
+		SetThreads(budget)
+		called = false
+		if _, err := tuned.Run(feeds); err != nil {
+			t.Fatal(err)
+		}
+		if called != (budget == 1) {
+			t.Fatalf("budget %d tuned path used %t", budget, called)
+		}
+	}
 }

@@ -1,0 +1,119 @@
+{
+  "CalibrationNS": 57764549,
+  "Plan": {
+    "Key": "v1/c0c3f76d93fa3fd6580652a45618618a220fced18babf65774ed169de0432ad5/69/go1.26.1/linux/amd64 model name\t: AMD EPYC 9V74 80-Core Processor/avx2+fma/1",
+    "Threads": 1,
+    "Shapes": [
+      [
+        1,
+        3,
+        224,
+        224
+      ]
+    ],
+    "Choices": {},
+    "Tested": 0
+  },
+  "Pairs": [
+    {
+      "Seed": 50,
+      "DefaultNS": 24318233,
+      "TunedNS": 24744112
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 22289983,
+      "TunedNS": 22989187
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 25663131,
+      "TunedNS": 26790358
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 23195462,
+      "TunedNS": 42606978
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 31516557,
+      "TunedNS": 30343273
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 26382506,
+      "TunedNS": 24730362
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 25537726,
+      "TunedNS": 25858841
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 31992246,
+      "TunedNS": 26302286
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 24100090,
+      "TunedNS": 23942216
+    },
+    {
+      "Seed": 50,
+      "DefaultNS": 31719978,
+      "TunedNS": 30599432
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 29782684,
+      "TunedNS": 23004570
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 24716752,
+      "TunedNS": 34426977
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 28973266,
+      "TunedNS": 39675594
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 28930513,
+      "TunedNS": 26627827
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 26166996,
+      "TunedNS": 25367705
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 25766535,
+      "TunedNS": 22958922
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 27217625,
+      "TunedNS": 23446674
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 23104397,
+      "TunedNS": 22989919
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 29980887,
+      "TunedNS": 23601933
+    },
+    {
+      "Seed": 51,
+      "DefaultNS": 25547411,
+      "TunedNS": 24595822
+    }
+  ]
+}
