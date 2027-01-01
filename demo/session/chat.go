@@ -21,6 +21,9 @@ const (
 	// chatReplyTokens caps a reply; chatTotalTokens caps prompt plus reply.
 	chatReplyTokens = 128
 	chatTotalTokens = 512
+	// chatChunk is how many message tokens are read per model call, so Stop
+	// is heard between chunks of a long message.
+	chatChunk = 16
 )
 
 var errChatDamaged = errors.New("The chat model download is damaged. Load it again.")
@@ -206,7 +209,23 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 	}()
 
 	var text utf8Stream
-	past, feed, done := c.prefixPast, msg, len(c.prefix)
+	past, done := c.prefixPast, len(c.prefix)
+	// Read all but the last chunk of the message; the last one gives the
+	// first token. Rows are computed independently, so chunking does not
+	// change the reply.
+	for len(msg) > chatChunk {
+		if stop() {
+			st.Reason = "stopped"
+			return st, nil
+		}
+		var err error
+		if _, past, err = c.step(msg[:chatChunk], done, past); err != nil {
+			return st, err
+		}
+		done += chatChunk
+		msg = msg[chatChunk:]
+	}
+	feed := msg
 	st.Reason = "limit"
 	for st.Tokens < chatReplyTokens && done+len(feed) <= chatTotalTokens {
 		if stop() {

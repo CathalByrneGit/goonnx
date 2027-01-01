@@ -121,3 +121,19 @@ func TestChatPromptMatchesTemplate(t *testing.T) {
 		t.Fatalf("prompt ids %v, want %v", got, ref.PromptIDs)
 	}
 }
+
+// A long message is read in chunks, so Stop works before the first word.
+func TestChatStopWhileReadingMessage(t *testing.T) {
+	s := chatSession(t)
+	calls := 0
+	st, err := s.Chat(strings.Repeat("Tell me about bread. ", 20), func(string) {}, func() bool {
+		calls++
+		return calls >= 2
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Reason != "stopped" || st.Tokens != 0 {
+		t.Fatalf("stats %+v after %d stop checks", st, calls)
+	}
+}
