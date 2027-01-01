@@ -1,5 +1,10 @@
 // A static server for the built demo (bin/site), served under /goonnx/ as
-// on GitHub Pages. Usage: node serve.js [port] [site dir]
+// on GitHub Pages. Usage: node serve.js [port] [site dir] [smol dir]
+//
+// With a smol dir, /smol/ serves the chat model files that
+// demo/models/fetch.sh saved. The tests redirect the page's Hugging Face
+// downloads there, so, as after Hugging Face's own redirect to its CDN, the
+// responses allow any origin.
 "use strict";
 const http = require("http");
 const fs = require("fs");
@@ -7,14 +12,35 @@ const path = require("path");
 
 const port = Number(process.argv[2] || 8123);
 const root = path.resolve(process.argv[3] || path.join(__dirname, "../../bin/site"));
+const smolDir = process.argv[4] ? path.resolve(process.argv[4]) : "";
 const types = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
   ".png": "image/png", ".jpg": "image/jpeg", ".onnx": "application/octet-stream",
   ".bin": "application/octet-stream", ".md": "text/markdown; charset=utf-8", ".svg": "image/svg+xml",
 };
 
+function serveSmol(name, res) {
+  const cors = { "Access-Control-Allow-Origin": "*" };
+  if (name !== "model_q4f16.onnx" && name !== "tokenizer.json") {
+    res.writeHead(404, cors);
+    return res.end("not found");
+  }
+  const file = path.join(smolDir, name);
+  fs.stat(file, (err, st) => {
+    if (err) {
+      res.writeHead(404, cors);
+      return res.end("not found");
+    }
+    res.writeHead(200, { ...cors, "Content-Type": "application/octet-stream", "Content-Length": st.size });
+    fs.createReadStream(file).pipe(res);
+  });
+}
+
 http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
+  if (smolDir && url.pathname.startsWith("/smol/")) {
+    return serveSmol(url.pathname.slice("/smol/".length), res);
+  }
   if (!url.pathname.startsWith("/goonnx/")) {
     res.writeHead(302, { Location: "/goonnx/" });
     return res.end();

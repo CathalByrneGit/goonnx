@@ -48,7 +48,8 @@ func TestChatFrance(t *testing.T) {
 	}
 	// The cached template prefix must not change the answer: ONNX Runtime,
 	// running the whole prompt, says exactly this.
-	if reply.String() != "The capital of France is Paris." || st.Reason != "done" || st.PromptTokens != 37 {
+	if reply.String() != "The capital of France is Paris." || st.Reason != "done" || st.PromptTokens != 37 ||
+		st.FirstMillis <= 0 || st.FirstMillis > st.Millis || st.PerSecond <= 0 {
 		t.Fatalf("reply %q, stats %+v", reply.String(), st)
 	}
 	t.Logf("%q %+v", reply.String(), st)

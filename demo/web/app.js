@@ -50,7 +50,7 @@ async function loadProgram() {
 // goWorker runs one copy of the program. onReady runs after every start;
 // onFail when it cannot start; onCrash when it ends on its own after
 // starting (the caller decides whether to restart it).
-function goWorker({ onReady, onFail, onCrash, onProgress }) {
+function goWorker({ onReady, onFail, onCrash, onProgress, onPiece }) {
   const w = { worker: null, ready: false, pending: new Map(), nextId: 0, timer: 0 };
 
   function rejectAll(message) {
@@ -86,6 +86,8 @@ function goWorker({ onReady, onFail, onCrash, onProgress }) {
         onReady(m);
       } else if (m.type === "progress") {
         if (onProgress) onProgress(m);
+      } else if (m.type === "piece") {
+        if (onPiece) onPiece(m);
       } else if (m.type === "result" || m.type === "error") {
         const p = w.pending.get(m.id);
         if (!p) return;
@@ -111,6 +113,11 @@ function goWorker({ onReady, onFail, onCrash, onProgress }) {
 
   // stop ends the worker at once; pending requests fail with message.
   w.stop = (message) => end(message, false);
+
+  // post sends a message outside the request queue, such as a chat cancel.
+  w.post = (msg) => {
+    if (w.worker) w.worker.postMessage(msg);
+  };
 
   w.call = (op, args, transfer) => {
     if (!w.worker) return Promise.reject(new Error("The demo is restarting."));
@@ -834,6 +841,133 @@ ownSection.addEventListener("drop", (e) => {
   drop.classList.remove("over");
   const f = e.dataTransfer.files[0];
   if (f) chooseModel(f);
+});
+
+// ---------------------------------------------------------------- chat
+// SmolLM2 runs in its own worker, started when the visitor loads it, so a
+// reply never holds up digits, text or their own model. The files come from
+// Hugging Face at a pinned revision; Go checks their SHA-256.
+
+const CHAT = {
+  model: "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/12fd25f77366fa6b3b4b768ec3050bf629380bac/onnx/model_q4f16.onnx",
+  tokenizer: "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/12fd25f77366fa6b3b4b768ec3050bf629380bac/tokenizer.json",
+};
+const CHAT_LOAD_LABEL = "Load the model, 118 MB";
+
+let chatReady = false;
+let chatBusy = false;
+let chatReply = null; // the paragraph the current reply streams into
+let chatStarted = null; // resolves when the chat worker is ready
+
+const chat = goWorker({
+  onReady: () => chatStarted && chatStarted.resolve(),
+  onFail: () => chatStarted && chatStarted.reject(new Error("goonnx could not start for the chat model. Check your connection, then try again.")),
+  onCrash: () => {
+    chatReady = false;
+    setChatBusy(false);
+    $("chat-body").hidden = true;
+    resetChatLoad();
+    showAnswer($("chat-message"), "The chat model ran out of memory in this tab and was unloaded. Load it again to carry on.", true);
+  },
+  onProgress: (m) => {
+    if (m.what !== "chat model") return;
+    $("chat-bar").max = m.total || 1;
+    $("chat-bar").value = m.loaded;
+    $("chat-progress-label").textContent =
+      m.loaded >= m.total && m.total
+        ? "Getting the model ready…"
+        : `${(m.loaded / 1e6).toFixed(0)} of ${((m.total || m.loaded) / 1e6).toFixed(0)} MB`;
+  },
+  onPiece: (m) => {
+    if (!chatReply) return;
+    chatReply.classList.remove("thinking");
+    chatReply.textContent += m.piece;
+  },
+});
+
+function startChatWorker() {
+  if (chat.ready) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    chatStarted = { resolve, reject };
+    chat.start();
+  });
+}
+
+function resetChatLoad() {
+  const btn = $("load-chat");
+  btn.hidden = false;
+  btn.disabled = false;
+  btn.textContent = CHAT_LOAD_LABEL;
+  $("chat-progress").hidden = true;
+}
+
+async function loadChat() {
+  const btn = $("load-chat");
+  btn.disabled = true;
+  btn.textContent = "Loading the chat model…";
+  showAnswer($("chat-message"), "");
+  $("chat-bar").value = 0;
+  $("chat-progress-label").textContent = "Starting…";
+  $("chat-progress").hidden = false;
+  try {
+    await startChatWorker();
+    await chat.call("loadChat", { url: CHAT.model, tokenizerUrl: CHAT.tokenizer });
+    chatReady = true;
+    btn.hidden = true;
+    $("chat-progress").hidden = true;
+    $("chat-body").hidden = false;
+    $("chat-input").focus();
+  } catch (e) {
+    resetChatLoad();
+    showAnswer($("chat-message"), e.message, true);
+  }
+}
+
+function setChatBusy(busy) {
+  chatBusy = busy;
+  $("chat-send").disabled = busy;
+  $("chat-stop").hidden = !busy;
+}
+
+async function sendChat() {
+  const input = $("chat-input");
+  const text = input.value.trim();
+  if (!chatReady || chatBusy) return;
+  if (!text) {
+    showAnswer($("chat-message"), "Type a message first.", true);
+    return;
+  }
+  showAnswer($("chat-message"), "");
+  $("chat-log").hidden = false;
+  $("chat-log").querySelector(".chat-you").textContent = text;
+  chatReply = $("chat-log").querySelector(".chat-reply");
+  chatReply.textContent = "";
+  chatReply.classList.add("thinking");
+  $("chat-stats").textContent = "";
+  setChatBusy(true);
+  try {
+    const st = await chat.call("chat", { prompt: text });
+    const first = st.tokens ? `, first after ${(st.firstMillis / 1000).toFixed(1)} s` : "";
+    const rate = `${st.tokens} tokens${first}, ${st.perSecond.toFixed(1)} tokens a second in this browser, on one thread`;
+    const why = st.reason === "stopped" ? "Stopped. " : st.reason === "limit" ? "Stopped at the length limit. " : "";
+    $("chat-stats").textContent = why + rate;
+  } catch (e) {
+    showAnswer($("chat-message"), e.message, true);
+  } finally {
+    if (chatReply) chatReply.classList.remove("thinking");
+    chatReply = null;
+    setChatBusy(false);
+  }
+}
+
+$("load-chat").addEventListener("click", loadChat);
+$("chat-send").addEventListener("click", sendChat);
+$("chat-stop").addEventListener("click", () => chat.post({ type: "cancel" }));
+$("chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    sendChat();
+  }
 });
 
 // ---------------------------------------------------------------- start

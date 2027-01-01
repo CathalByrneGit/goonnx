@@ -271,6 +271,27 @@ dd { margin: 0 0 0.4rem; color: var(--muted); overflow-wrap: anywhere; }
 
 .run-row { margin-top: 0.6rem; }
 
+.note { margin: 0 0 0.5rem; color: var(--muted); font-size: 0.9rem; max-width: 60ch; }
+#chat-message:empty { display: none; }
+.field-label { display: block; font-size: 0.9rem; color: var(--muted); margin-bottom: 0.3rem; }
+textarea {
+  font: inherit;
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  resize: vertical;
+}
+.chat-log { max-width: 40rem; margin-top: 0.8rem; }
+.chat-you { margin: 0 0 0.5rem; padding-left: 0.6rem; border-left: 2px solid var(--rule); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-reply { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.5em; }
+.chat-reply.thinking::after { content: "…"; color: var(--muted); }
+.stats { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); min-height: 1.2em; }
+
 .table-scroll { overflow-x: auto; }
 .result-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 0.6rem; }
 .result-table th, .result-table td { text-align: left; padding: 0.3rem 0.4rem 0.3rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }

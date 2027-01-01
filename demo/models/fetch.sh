@@ -7,7 +7,8 @@
 #   chat model: SmolLM2-135M-Instruct, 4-bit, and its tokenizer, from Hugging Face
 #
 # The page itself downloads the chat model from Hugging Face; the copy here is
-# for the tests.
+# for the tests. "fetch.sh text" fetches only the text model, which is all
+# building the site needs.
 set -eu
 cd "$(dirname "$0")"
 out=fetched
@@ -33,6 +34,8 @@ else
 	mv "$tmp/$model" "$out/$model"
 	echo "saved $out/$model"
 fi
+
+[ "${1:-}" = text ] && exit 0
 
 smol=https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/12fd25f77366fa6b3b4b768ec3050bf629380bac
 for entry in \

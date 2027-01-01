@@ -43,7 +43,10 @@ type ChatStats struct {
 	Tokens       int     `json:"tokens"`
 	PromptTokens int     `json:"promptTokens"`
 	Millis       float64 `json:"millis"`
-	PerSecond    float64 `json:"perSecond"`
+	// FirstMillis is the wait for the first token, which includes reading
+	// the message; PerSecond is the rate after it.
+	FirstMillis float64 `json:"firstMillis"`
+	PerSecond   float64 `json:"perSecond"`
 	// Reason is "done" (the model finished), "limit" (the length cap) or
 	// "stopped" (the visitor pressed Stop).
 	Reason string `json:"reason"`
@@ -191,10 +194,14 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 		return st, fmt.Errorf("Your message is too long for this model: %d tokens, and the limit is %d. Try a shorter one.", st.PromptTokens, chatTotalTokens-chatReplyTokens)
 	}
 	began := time.Now()
+	var first time.Time
 	defer func() {
-		st.Millis = float64(time.Since(began).Microseconds()) / 1000
-		if st.Millis > 0 {
-			st.PerSecond = float64(st.Tokens) / (st.Millis / 1000)
+		st.Millis = msSince(began)
+		if !first.IsZero() {
+			st.FirstMillis = float64(first.Sub(began).Microseconds()) / 1000
+			if rest := msSince(first); st.Tokens > 1 && rest > 0 {
+				st.PerSecond = float64(st.Tokens-1) / (rest / 1000)
+			}
 		}
 	}()
 
@@ -216,6 +223,9 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 			break
 		}
 		st.Tokens++
+		if first.IsZero() {
+			first = time.Now()
+		}
 		if p := text.push(c.tok.Decode([]int{next})); p != "" {
 			emit(p)
 		}
@@ -226,6 +236,8 @@ func (s *Session) Chat(prompt string, emit func(piece string), stop func() bool)
 	}
 	return st, nil
 }
+
+func msSince(t time.Time) float64 { return float64(time.Since(t).Microseconds()) / 1000 }
 
 func argmax(v []float32) int {
 	best := 0
