@@ -1,0 +1,49 @@
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go 1.27, WebAssembly and the browser demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Test the portable kernels
+        run: go test -tags purego ./...
+      - name: Fetch the demo's text model
+        run: demo/models/fetch.sh
+      - name: Test in WebAssembly
+        run: make test-wasm
+      - name: Install the browser for the demo tests
+        working-directory: demo/e2e
+        run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+      - name: Test the browser demo
+        run: make demo-e2e
+        env:
+          CI: "true"
+
+  go124:
+    name: Go 1.24, the version go.mod promises
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+      - name: Test
+        run: go test ./...

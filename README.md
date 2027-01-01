@@ -4,6 +4,8 @@
 
 A pure-Go ONNX inference runtime and CLI. It has no cgo and no `libonnxruntime`, so it builds as a single static binary for Linux, macOS and Windows on amd64 and arm64.
 
+**[Try it in your browser](https://cathalbyrnegit.github.io/goonnx/)**: draw a digit, read a line of text, or load your own model. Nothing is uploaded.
+
 ```sh
 go install github.com/CathalByrneGit/goonnx/cmd/goonnx@latest
 ```
@@ -83,6 +85,17 @@ go test -run '^$' -bench BenchmarkInference -benchmem -cpu 1,4 -count 5
 The MatMul benchmarks include fused bias and graph execution. Convolution and attention time the operators directly. Model setup and weight preparation are outside the timed loops.
 
 [Benchmark results and reproduction instructions](PERFORMANCE.md) cover the default kernels and ONNX Runtime comparisons.
+
+## WebAssembly
+
+goonnx builds for WebAssembly with no changes. Go's experimental SIMD package adds a 128-bit matrix kernel that gives the same results as the portable one, bit for bit, at roughly twice the speed:
+
+```sh
+GOOS=js GOARCH=wasm GOEXPERIMENT=simd go build -o goonnx.wasm ./cmd/goonnx
+make test-wasm   # the package tests under Node, with and without SIMD
+```
+
+The [browser demo](demo/) runs goonnx in a Web Worker. Build it with `demo/models/fetch.sh` then `make demo`, which writes static files to `bin/site`. `make demo-e2e` runs its browser tests. [WebAssembly notes](benchmarks/WASM.md) cover speed and accuracy.
 
 ## Licence
 
