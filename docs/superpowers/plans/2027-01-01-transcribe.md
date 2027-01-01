@@ -155,7 +155,7 @@
 - [ ] **Step 2: implement.**
   - Encoder: run once, keeping `cross_k` and `cross_v`.
   - Decoder loop, feeding each call: `input_ids`, `past_k/v_0..3`, `cross_k/v`, `seqlens_k = [total−1]` and `total_seq_len`.
-  - Prefill the prompt in one call. Greedy after that. Stream via the Task 6 chat `utf8Stream`.
+  - Prefill the prompt in one call. Greedy after that. Stream through the `utf8Stream` chat already uses.
 - [ ] **Step 3: run.** Expected: PASS. Record native and WebAssembly times for the clip in the ledger.
 - [ ] **Step 4: commit.** `demo: speech to text session`.
 
