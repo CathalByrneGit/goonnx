@@ -405,8 +405,20 @@ func (m *Model) RunWithKVCache(inputs map[string]*Tensor) (map[string]*Tensor, e
 }
 
 func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor), reuseKV bool) (map[string]*Tensor, error) {
+	return m.executeCache(inputs, prof, observe, reuseKV, false)
+}
+
+// RunConsumingKVCache runs the graph with permission to overwrite exclusive
+// GroupQueryAttention past key/value inputs, including their spare capacity.
+// Use only for a private stream. Discard past tensors after the call, even on
+// failure, and continue with the returned presents. Use Run for shared prefixes.
+func (m *Model) RunConsumingKVCache(inputs map[string]*Tensor) (map[string]*Tensor, error) {
+	return m.executeCache(inputs, nil, nil, false, true)
+}
+
+func (m *Model) executeCache(inputs map[string]*Tensor, prof Profile, observe func(int, []*Tensor, []*Tensor), reuseKV, consumeGQA bool) (map[string]*Tensor, error) {
 	if m.original != nil && !m.matches(inputs, m.tunedShapes) {
-		return m.original.execute(inputs, prof, nil, reuseKV)
+		return m.original.executeCache(inputs, prof, nil, reuseKV, consumeGQA)
 	}
 	vals := append([]*Tensor(nil), m.plan.initial...)
 	for i, in := range m.Inputs {
@@ -447,7 +459,10 @@ func (m *Model) execute(inputs map[string]*Tensor, prof Profile, observe func(in
 		}
 		var outs []*Tensor
 		var err error
-		if reuseKV && slots.reuseKV {
+		if consumeGQA && slots.consumeGQA && ins[3] == inputs[n.inputs[3]] && ins[4] == inputs[n.inputs[4]] &&
+			exclusiveCapacity(inputs, n.inputs[3]) && exclusiveCapacity(inputs, n.inputs[4]) {
+			outs, err = groupQueryAttention(n, ins, true)
+		} else if reuseKV && slots.reuseKV {
 			outs, err = attention(n, ins, exclusiveCache(inputs, n.inputs[4]))
 		} else {
 			outs, err = n.fn(n, ins)
@@ -574,18 +589,32 @@ func detachTensorAttributes(nodes []*node) {
 // Separate graph input names can still refer to overlapping caller slices.
 // Compare address ranges only. No integer is converted back to a pointer.
 func exclusiveCache(inputs map[string]*Tensor, name string) bool {
+	return exclusiveRange(inputs, name, false)
+}
+
+func exclusiveCapacity(inputs map[string]*Tensor, name string) bool {
+	return exclusiveRange(inputs, name, true)
+}
+
+func exclusiveRange(inputs map[string]*Tensor, name string, growing bool) bool {
+	extent := func(t *Tensor) int {
+		if growing {
+			return cap(t.F)
+		}
+		return len(t.F)
+	}
 	cache := inputs[name]
 	if cache == nil || len(cache.F) == 0 {
 		return false
 	}
 	start := uintptr(dataPtr(cache))
-	end := start + uintptr(len(cache.F))*unsafe.Sizeof(float32(0))
+	end := start + uintptr(extent(cache))*unsafe.Sizeof(float32(0))
 	for other, t := range inputs {
-		if other == name || t == nil || len(t.F) == 0 {
+		if other == name || t == nil || extent(t) == 0 {
 			continue
 		}
 		at := uintptr(dataPtr(t))
-		if at < end && start < at+uintptr(len(t.F))*unsafe.Sizeof(float32(0)) {
+		if at < end && start < at+uintptr(extent(t))*unsafe.Sizeof(float32(0)) {
 			return false
 		}
 	}

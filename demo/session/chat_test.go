@@ -41,10 +41,19 @@ func TestChatPromptTooLong(t *testing.T) {
 
 func TestChatFrance(t *testing.T) {
 	s := chatSession(t)
+	prefix := map[string][]float32{}
+	for k, v := range s.chat.prefixPast {
+		prefix[k] = slices.Clone(v.F)
+	}
 	var reply strings.Builder
 	st, err := s.Chat("What is the capital of France?", func(p string) { reply.WriteString(p) }, func() bool { return false })
 	if err != nil {
 		t.Fatal(err)
+	}
+	for k, want := range prefix {
+		if !slices.Equal(s.chat.prefixPast[k].F, want) {
+			t.Fatalf("shared prefix modified: %s", k)
+		}
 	}
 	// The cached template prefix must not change the answer: ONNX Runtime,
 	// running the whole prompt, says exactly this.

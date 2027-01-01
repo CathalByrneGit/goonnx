@@ -10,7 +10,7 @@ type executionPlan struct {
 }
 type slotPlan struct {
 	read, write, release []int
-	reuseKV              bool
+	reuseKV, consumeGQA  bool
 }
 
 func (m *Model) planSlots() executionPlan {
@@ -54,6 +54,18 @@ func (m *Model) planSlots() executionPlan {
 					break
 				}
 			}
+		}
+		if n.domain == "com.microsoft" && n.opType == "GroupQueryAttention" && len(n.inputs) >= 5 {
+			if consumers == nil {
+				consumers = m.consumers()
+			}
+			direct := 0
+			for _, input := range m.Inputs {
+				if (input.Name == n.inputs[3] || input.Name == n.inputs[4]) && input.Name != "" && consumers[input.Name] == 1 && m.consts[input.Name] == nil {
+					direct++
+				}
+			}
+			s.consumeGQA = direct == 2
 		}
 		for _, name := range n.inputs {
 			s.read = append(s.read, slot(name))

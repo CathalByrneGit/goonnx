@@ -130,7 +130,13 @@ func (c *chatModel) step(feed []int, done int, past map[string]*onnx.Tensor) (in
 	for k, v := range past {
 		in[k] = v
 	}
-	out, err := c.m.Run(in)
+	run := c.m.Run
+	// The first chunk reads a prefix shared across replies. Only later
+	// chunks own their past tensors exclusively.
+	if done > len(c.prefix) {
+		run = c.m.RunConsumingKVCache
+	}
+	out, err := run(in)
 	if err != nil {
 		return 0, nil, fmt.Errorf("goonnx could not run the chat model: %v.", err)
 	}

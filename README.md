@@ -74,6 +74,8 @@ Standard ONNX [Attention](benchmarks/GQA.md) supports FP32 multi-head, grouped-q
 
 Microsoft Attention supports [causal decoding with explicit past and present tensors](benchmarks/KV.md). Pass the previous present output as past on the next call. Run preserves the input cache. For fixed-capacity exports, RunWithKVCache can append directly to an exclusive caller-owned input.
 
+For growing Microsoft GroupQueryAttention caches, `RunConsumingKVCache` can reuse spare capacity in private past tensors. It may overwrite their contents. Discard the old tensors even on error and continue only with returned presents. Use `Run` for shared prefixes. See the [SmolLM2 allocation study](benchmarks/phase7/smolchat/README.md#growing-cache-allocations).
+
 On SIMD CPUs, bidirectional Microsoft Attention without prior tokens processes 16 queries together when sequence length is at least 64 and both sequence length and head width are multiples of 16. Scratch space per active head includes two packed matrices of sequence length times head width and a strip of 16 score rows. Other shapes use the row-wise path. Fused multiply-add can change the last bits of FP32 results.
 
 Run the warm inference benchmarks with one and four Go workers using

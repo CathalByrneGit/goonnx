@@ -17,6 +17,10 @@ func init() { reg("com.microsoft::GroupQueryAttention", opGroupQueryAttention) }
 // [B,Nkv,P+S,H]. Packed QKV, rotary inside the operator, local windows,
 // softcap and the optional inputs after total_sequence_length are rejected.
 func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
+	return groupQueryAttention(n, in, false)
+}
+
+func groupQueryAttention(n *node, in []*Tensor, consume bool) ([]*Tensor, error) {
 	nq, nkv := int(n.attrInt("num_heads", 0)), int(n.attrInt("kv_num_heads", 0))
 	switch {
 	case nq <= 0 || nkv <= 0 || nq%nkv != 0:
@@ -67,9 +71,18 @@ func opGroupQueryAttention(n *node, in []*Tensor) ([]*Tensor, error) {
 		scale = 1 / math.Sqrt(float64(head))
 	}
 
-	presK, presV := newFloatRaw(batch, nkv, total, head), newFloatRaw(batch, nkv, total, head)
-	for b := 0; b < batch; b++ {
-		for h := 0; h < nkv; h++ {
+	present := func(old *Tensor) *Tensor {
+		size := batch * nkv * total * head
+		if consume && old != nil && cap(old.F) >= size {
+			return FromFloats(old.F[:size], batch, nkv, total, head)
+		}
+		return newFloatRaw(batch, nkv, total, head)
+	}
+	presK, presV := present(pk), present(pv)
+	// Each head gains a suffix. Move later heads first so an in-place
+	// expansion never overwrites a head we have yet to read.
+	for b := batch - 1; b >= 0; b-- {
+		for h := nkv - 1; h >= 0; h-- {
 			dst := ((b*nkv + h) * total) * head
 			if past > 0 {
 				src := ((b*nkv + h) * past) * head
