@@ -30,3 +30,7 @@ The script requires a fresh output directory and retains the models and inputs. 
 For OCR we used the [RapidOCR PP-OCRv4 exports](https://huggingface.co/SWHL/RapidOCR/tree/main/PP-OCRv4), with `ch_PP-OCRv4_rec_infer.onnx` and `ch_PP-OCRv4_det_infer.onnx`. Generate each input using `numpy.random.default_rng(42).uniform(-1, 1, shape).astype("float32")` with the shapes in the table. Use the first ONNX Runtime output as the reference. The optimized FP32 outputs differed by at most 3.1e-6 absolute on these inputs.
 
 To exercise the repository reference test, set `OCRKIT_MODEL_rec` and `OCRKIT_MODEL_det` to the ONNX paths. Set `OCRKIT_REF_DIR` to a directory containing `rec_in.npy`, `rec_out.npy`, `det_in.npy` and `det_out.npy`, then run `go test -run TestReference -v`.
+
+## WebAssembly
+
+The [WebAssembly SIMD kernel notes](benchmarks/WASM.md) cover speed and accuracy in WebAssembly, with and without `GOEXPERIMENT=simd`.
