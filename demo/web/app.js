@@ -10,125 +10,200 @@ const MAX_MODEL_BYTES = 150 * 1024 * 1024;
 const stats = { digitSent: 0, digitInFlight: 0, maxDigitInFlight: 0, digitAnswered: 0 };
 window.goonnxDemo = { stats };
 
-// ---------------------------------------------------------------- worker
+// ---------------------------------------------------------------- workers
 
-let worker = null;
-let ready = false;
-let nextId = 0;
-let pending = new Map();
-let stopping = false; // the visitor pressed Stop
-let startTimer = 0;
+// Two copies of the Go program run in separate workers, so a long run of
+// the visitor's model never holds up digits and text:
+//   main  reads digits and text;
+//   lab   inspects and runs the visitor's own model, and is the one that
+//         Stop and running out of memory restart.
+// The page downloads the program once and gives each worker a copy.
+
+// The smallest module using a SIMD instruction: valid only where
+// WebAssembly SIMD is supported.
+const SIMD_PROBE = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11,
+]);
+
+let programPromise = null;
+function program() {
+  if (!programPromise) {
+    programPromise = loadProgram().catch((e) => {
+      programPromise = null; // try the download again next time
+      throw e;
+    });
+  }
+  return programPromise;
+}
+
+async function loadProgram() {
+  const res = await fetch(WebAssembly.validate(SIMD_PROBE) ? "goonnx-simd.bin" : "goonnx.bin");
+  if (!res.ok) throw new Error(`The program could not be downloaded (${res.status}).`);
+  let bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return bytes;
+}
+
+// goWorker runs one copy of the program. onReady runs after every start;
+// onFail when it cannot start; onCrash when it ends on its own after
+// starting (the caller decides whether to restart it).
+function goWorker({ onReady, onFail, onCrash, onProgress }) {
+  const w = { worker: null, ready: false, pending: new Map(), nextId: 0, timer: 0 };
+
+  function rejectAll(message) {
+    for (const p of w.pending.values()) p.reject(new Error(message));
+    w.pending = new Map();
+  }
+
+  function end(message, crashed) {
+    if (!w.worker) return;
+    console.warn("goonnx worker ended:", message);
+    clearTimeout(w.timer);
+    w.worker.terminate();
+    w.worker = null;
+    const wasReady = w.ready;
+    w.ready = false;
+    rejectAll(crashed ? "The demo restarted." : message);
+    if (!crashed) return;
+    if (wasReady) onCrash();
+    else onFail();
+  }
+
+  w.start = async () => {
+    if (w.worker) return;
+    const worker = new Worker("worker.js");
+    w.worker = worker;
+    w.ready = false;
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (w.worker !== worker) return;
+      if (m.type === "ready") {
+        clearTimeout(w.timer);
+        w.ready = true;
+        onReady(m);
+      } else if (m.type === "progress") {
+        if (onProgress) onProgress(m);
+      } else if (m.type === "result" || m.type === "error") {
+        const p = w.pending.get(m.id);
+        if (!p) return;
+        w.pending.delete(m.id);
+        if (m.type === "result") p.resolve(m.value);
+        else p.reject(new Error(m.message));
+      } else if (m.type === "stopped") {
+        end(m.message, true);
+      }
+    };
+    worker.onerror = () => end("The worker failed.", true);
+    clearTimeout(w.timer);
+    w.timer = setTimeout(() => {
+      if (w.worker === worker && !w.ready) end("The program took too long to start.", true);
+    }, 60000);
+    try {
+      const bytes = await program();
+      if (w.worker === worker) worker.postMessage({ type: "start", program: bytes.slice(0) });
+    } catch (e) {
+      if (w.worker === worker) end(e.message, true);
+    }
+  };
+
+  // stop ends the worker at once; pending requests fail with message.
+  w.stop = (message) => end(message, false);
+
+  w.call = (op, args, transfer) => {
+    if (!w.worker) return Promise.reject(new Error("The demo is restarting."));
+    const id = ++w.nextId;
+    return new Promise((resolve, reject) => {
+      w.pending.set(id, { resolve, reject });
+      w.worker.postMessage({ id, op, args }, transfer || []);
+    });
+  };
+  return w;
+}
+
 let textWanted = false; // the visitor loaded the text model
 let ownBytes = null; // the visitor's model, kept across restarts
 
-function startWorker() {
-  ready = false;
+function showRestarted() {
+  const n = $("restarted");
+  n.textContent = "That was too big for this browser tab. The demo has restarted.";
+  n.hidden = false;
+}
+
+const main = goWorker({
+  onReady: async (m) => {
+    $("version").textContent = m.version;
+    $("kernel").textContent = m.kernel;
+    $("status").textContent = "";
+    lab.start(); // ready before the visitor chooses a model
+    try {
+      await main.call("loadDigit", { url: "models/mnist.onnx" });
+      digitReady = true;
+      setDigitButtons();
+      if (pad.dirty) requestDigit();
+    } catch (e) {
+      showAnswer($("answer"), e.message, true);
+    }
+    if (textWanted) loadText();
+  },
+  onFail: () => {
+    $("status").textContent = "";
+    $("fail").hidden = false;
+    $("retry").focus();
+  },
+  onCrash: () => {
+    digitReady = false;
+    setDigitButtons();
+    showRestarted();
+    startMain();
+  },
+  onProgress: (m) => onProgress(m),
+});
+
+function startMain() {
   $("fail").hidden = true;
   $("status").textContent = "Starting goonnx…";
-  worker = new Worker("worker.js");
-  worker.onmessage = (e) => onWorkerMessage(e.data);
-  worker.onerror = () => onStopped("The worker failed.");
-  clearTimeout(startTimer);
-  startTimer = setTimeout(() => {
-    if (!ready) startFailed();
-  }, 60000);
+  main.start();
 }
 
-function startFailed() {
-  clearTimeout(startTimer);
-  if (worker) worker.terminate();
-  worker = null;
-  rejectAll("The demo could not start.");
-  $("status").textContent = "";
-  $("fail").hidden = false;
-  $("retry").focus();
-}
-
-function rejectAll(message) {
-  for (const p of pending.values()) p.reject(new Error(message));
-  pending = new Map();
-}
-
-function onWorkerMessage(m) {
-  switch (m.type) {
-    case "ready":
-      clearTimeout(startTimer);
-      ready = true;
-      $("version").textContent = m.version;
-      $("kernel").textContent = m.kernel;
-      $("status").textContent = "";
-      afterStart();
-      break;
-    case "progress":
-      onProgress(m);
-      break;
-    case "result":
-    case "error": {
-      const p = pending.get(m.id);
-      if (!p) return;
-      pending.delete(m.id);
-      if (m.type === "result") p.resolve(m.value);
-      else p.reject(new Error(m.message));
-      break;
+// The lab starts once the main worker is ready. After a restart it loads
+// the visitor's model again, so they can run it again.
+let labLoad = Promise.resolve(); // the visitor's model loading again after a restart
+const lab = goWorker({
+  onReady: () => {
+    if (ownBytes && ownReport) {
+      labLoad = lab.call("loadModel", { model: ownBytes.slice(0) }).then(
+        () => {},
+        (e) => showAnswer($("own-message"), e.message, true),
+      );
     }
-    case "stopped":
-      onStopped(m.message);
-      break;
-  }
-}
+    labReady();
+  },
+  onFail: () => {
+    labReady(new Error("goonnx could not start for your model. Check your connection, then choose the file again."));
+  },
+  onCrash: () => {
+    showRestarted();
+    setRunning(false);
+    lab.start();
+  },
+});
 
-function onStopped(message) {
-  if (!worker) return;
-  console.warn("goonnx stopped:", message);
-  worker.terminate();
-  worker = null;
-  rejectAll("The demo restarted.");
-  if (!ready) {
-    startFailed();
-    return;
-  }
-  ready = false;
-  digitReady = false;
-  setDigitButtons();
-  if (!stopping) {
-    const n = $("restarted");
-    n.textContent = "That was too big for this browser tab. The demo has restarted.";
-    n.hidden = false;
-  }
-  stopping = false;
-  startWorker();
+// whenLab resolves once the lab worker is ready to take requests.
+let labWaiters = [];
+function labReady(err) {
+  const waiters = labWaiters;
+  labWaiters = [];
+  for (const w of waiters) (err ? w.reject(err) : w.resolve());
 }
-
-function call(op, args, transfer) {
-  if (!worker) return Promise.reject(new Error("The demo is restarting."));
-  const id = ++nextId;
+function whenLab() {
+  if (lab.ready) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    worker.postMessage({ id, op, args }, transfer || []);
+    labWaiters.push({ resolve, reject });
+    lab.start();
   });
-}
-
-// afterStart loads the digit model, and whatever the visitor had loaded
-// before a restart.
-async function afterStart() {
-  try {
-    await call("loadDigit", { url: "models/mnist.onnx" });
-    digitReady = true;
-    setDigitButtons();
-    if (pad.dirty) requestDigit();
-  } catch (e) {
-    showAnswer($("answer"), e.message, true);
-  }
-  preloadSamples();
-  if (textWanted) loadText();
-  if (ownBytes) {
-    try {
-      await call("loadModel", { model: ownBytes.slice(0) });
-      setRunning(false);
-    } catch (e) {
-      showAnswer($("own-message"), e.message, true);
-    }
-  }
 }
 
 function onProgress(m) {
@@ -264,7 +339,7 @@ async function sendDigit() {
   stats.digitInFlight++;
   stats.maxDigitInFlight = Math.max(stats.maxDigitInFlight, stats.digitInFlight);
   try {
-    const r = await call("digit", { gray: gray.buffer, w, h }, [gray.buffer]);
+    const r = await main.call("digit", { gray: gray.buffer, w, h }, [gray.buffer]);
     stats.digitAnswered++;
     if (gen === pad.generation && !pad.dirty) {
       if (!r) {
@@ -288,24 +363,34 @@ async function sendDigit() {
   if (pad.dirty && gen === pad.generation) sendDigit();
 }
 
-// Sample digits, loaded once so later use needs no network.
+// Sample digits, loaded once when the page opens, so later use needs no
+// network. Show me one waits for them if pressed sooner.
 const samples = [];
 let lastSample = -1;
-async function preloadSamples() {
-  if (samples.length) return;
-  for (let d = 0; d < 10; d++) {
-    try {
-      const blob = await (await fetch(`samples/digit-${d}.png`)).blob();
-      samples[d] = await createImageBitmap(blob);
-    } catch (e) {
-      samples[d] = null;
-    }
+let samplesPromise = null;
+function preloadSamples() {
+  if (!samplesPromise) {
+    samplesPromise = Promise.all(
+      Array.from({ length: 10 }, async (_, d) => {
+        try {
+          const blob = await (await fetch(`samples/digit-${d}.png`)).blob();
+          samples[d] = await createImageBitmap(blob);
+        } catch (e) {
+          samples[d] = null;
+        }
+      }),
+    );
   }
+  return samplesPromise;
 }
 
-function showSample() {
+async function showSample() {
+  await preloadSamples();
   const have = samples.map((s, d) => (s ? d : -1)).filter((d) => d >= 0 && d !== lastSample);
-  if (!have.length) return;
+  if (!have.length) {
+    showAnswer($("answer"), "The sample digits could not be loaded.", true);
+    return;
+  }
   const d = have[Math.floor(Math.random() * have.length)];
   lastSample = d;
   const img = samples[d];
@@ -341,7 +426,7 @@ async function loadText() {
   btn.textContent = "Loading the text model…";
   $("text-progress").hidden = false;
   try {
-    await call("loadText", { url: "models/text.bin" });
+    await main.call("loadText", { url: "models/text.bin" });
     textReady = true;
     btn.hidden = true;
     $("text-progress").hidden = true;
@@ -381,7 +466,7 @@ async function readPicture(c) {
   const rgba = new Uint8Array(data.buffer.slice(0));
   showAnswer($("text-answer"), "Reading…");
   try {
-    const r = await call("text", { rgba: rgba.buffer, w: c.width, h: c.height }, [rgba.buffer]);
+    const r = await main.call("text", { rgba: rgba.buffer, w: c.width, h: c.height }, [rgba.buffer]);
     const a = $("text-answer");
     a.classList.remove("error");
     a.textContent = "";
@@ -444,7 +529,8 @@ async function chooseModel(file) {
   showAnswer($("own-message"), "Reading the model…");
   const bytes = await file.arrayBuffer();
   try {
-    const rep = await call("loadModel", { model: bytes.slice(0) });
+    await whenLab();
+    const rep = await lab.call("loadModel", { model: bytes.slice(0) });
     ownBytes = bytes;
     ownReport = rep;
     ownName = file.name;
@@ -453,6 +539,25 @@ async function chooseModel(file) {
   } catch (e) {
     showAnswer($("own-message"), e.message, true);
   }
+}
+
+// breakable returns text as nodes with a line-break opportunity after each
+// _ . / : or -, so names like Plus214_Output_0 wrap between their parts
+// rather than inside a word.
+function breakable(text) {
+  const f = document.createDocumentFragment();
+  for (const part of String(text).split(/(?<=[_./:-])/)) {
+    f.append(part, document.createElement("wbr"));
+  }
+  f.lastChild && f.lastChild.remove();
+  return f;
+}
+
+function nameEl(tag, text) {
+  const e = document.createElement(tag);
+  e.className = "io-name";
+  e.append(breakable(text));
+  return e;
 }
 
 function el(tag, className, text) {
@@ -485,7 +590,7 @@ function showReport(rep) {
   outs.textContent = "";
   for (const io of rep.outputs) {
     const li = el("li");
-    li.append(el("span", "io-name", io.name), " ", el("span", "io-type", `${io.type} [${io.shape.join(", ")}]`));
+    li.append(nameEl("span", io.name), " ", el("span", "io-type", `${io.type} [${io.shape.join(", ")}]`));
     outs.append(li);
   }
 
@@ -514,7 +619,7 @@ function showReport(rep) {
 function inputBox(io, i, supported) {
   const box = el("div", "input-box");
   box.dataset.name = io.name;
-  box.append(el("div", "io-name", io.name), el("div", "io-type", `${io.type} [${io.shape.join(", ")}]`));
+  box.append(nameEl("div", io.name), el("div", "io-type", `${io.type} [${io.shape.join(", ")}]`));
   if (!supported) return box;
 
   const controls = el("div", "controls");
@@ -630,7 +735,9 @@ async function runOwn() {
   setRunning(true);
   out.append(el("p", "answer", "Running…"));
   try {
-    const r = await call("runModel", { inputs: req.inputs }, req.transfer);
+    await whenLab();
+    await labLoad;
+    const r = await lab.call("runModel", { inputs: req.inputs }, req.transfer);
     showResult(r);
   } catch (e) {
     out.textContent = "";
@@ -657,7 +764,7 @@ function showResult(r) {
   t.append(head);
   for (const o of r.outputs) {
     const tr = el("tr");
-    tr.append(el("td", "io-name", o.name), el("td", "", `${o.type} [${o.shape.join(", ")}]`), el("td", "values", o.first.map(fmt).join(", ")));
+    tr.append(nameEl("td", o.name), el("td", "", `${o.type} [${o.shape.join(", ")}]`), el("td", "values", o.first.map(fmt).join(", ")));
     const td = el("td");
     const b = el("button", "", "Download .npy");
     b.type = "button";
@@ -667,7 +774,9 @@ function showResult(r) {
     tr.append(td);
     t.append(tr);
   }
-  out.append(t);
+  const scroll = el("div", "table-scroll");
+  scroll.append(t);
+  out.append(scroll);
   if (r.ops.length) {
     const d = el("details");
     d.append(el("summary", "", "Time per operator"));
@@ -680,7 +789,8 @@ function showResult(r) {
 
 async function download(name) {
   try {
-    const bytes = await call("output", { name });
+    await whenLab();
+    const bytes = await lab.call("output", { name });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
     a.download = `${name.replace(/[^\w.-]+/g, "_") || "output"}.npy`;
@@ -693,27 +803,15 @@ async function download(name) {
   }
 }
 
-// Stop ends the worker at once and starts a new one, which reloads the
-// digit model and the visitor's file.
+// Stop ends the lab worker at once and starts a new one, which loads the
+// visitor's model again. Digits and text carry on in the main worker.
 function stopRun() {
-  stopping = true;
+  lab.stop("Stopped.");
   const out = $("own-result");
   out.textContent = "";
-  out.append(el("p", "answer", "Stopped. The demo restarted, and your model is still loaded."));
+  out.append(el("p", "answer", "Stopped. Your model is still loaded, so you can run it again."));
   setRunning(false);
-  onStoppedByVisitor();
-}
-
-function onStoppedByVisitor() {
-  if (!worker) return;
-  worker.terminate();
-  worker = null;
-  rejectAll("Stopped.");
-  ready = false;
-  digitReady = false;
-  setDigitButtons();
-  stopping = false;
-  startWorker();
+  lab.start();
 }
 
 $("own-file").addEventListener("change", (e) => {
@@ -740,7 +838,8 @@ ownSection.addEventListener("drop", (e) => {
 
 // ---------------------------------------------------------------- start
 
-$("retry").addEventListener("click", () => startWorker());
+$("retry").addEventListener("click", startMain);
 buildBars();
 setDigitButtons();
-startWorker();
+preloadSamples();
+startMain();

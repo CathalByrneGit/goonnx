@@ -247,7 +247,7 @@ input[type="text"] {
 .io { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0.4rem 1.2rem; }
 h4 { font-size: 0.9rem; margin: 0.4rem 0 0.3rem; color: var(--muted); font-weight: 600; }
 .plain { list-style: none; padding: 0; margin: 0; }
-.io-name { font-weight: 600; overflow-wrap: anywhere; }
+.io-name { font-weight: 600; overflow-wrap: break-word; }
 .io-type { color: var(--muted); font-size: 0.88rem; }
 .input-box { border-left: 2px solid var(--rule); padding: 0.1rem 0 0.4rem 0.6rem; margin-bottom: 0.5rem; }
 .input-box select, .input-box input[type="number"] {
@@ -271,8 +271,9 @@ dd { margin: 0 0 0.4rem; color: var(--muted); overflow-wrap: anywhere; }
 
 .run-row { margin-top: 0.6rem; }
 
+.table-scroll { overflow-x: auto; }
 .result-table { width: 100%; border-collapse: collapse; font-size: 0.88rem; margin-top: 0.6rem; }
-.result-table th, .result-table td { text-align: left; padding: 0.3rem 0.4rem 0.3rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
+.result-table th, .result-table td { text-align: left; padding: 0.3rem 0.4rem 0.3rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .result-table th { color: var(--muted); font-weight: 600; }
 .values { font-family: var(--mono); font-size: 0.82rem; }
 

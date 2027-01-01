@@ -213,3 +213,60 @@ test("on a 390 x 844 phone, the canvas, answer and buttons are visible together"
   expect(await page.locator("#pad").evaluate((c) => getComputedStyle(c).touchAction)).toBe("none");
   await page.close();
 });
+
+test("digits are answered while your own model is running", async ({ page }) => {
+  await open(page);
+  await page.setInputFiles("#own-file", fixture("slow.onnx"));
+  await expect(page.locator("#own-summary")).toContainText("goonnx supports it.");
+  await page.fill('#own-inputs input[type="number"]', "60000");
+  await page.click("#run");
+  await expect(page.locator("#stop")).toBeVisible();
+  await page.waitForTimeout(300);
+  await stroke(page, [[0.5, 0.2], [0.5, 0.8]]);
+  await expect(answer(page)).toHaveText("1", { timeout: 3000 });
+  await expect(page.locator("#stop")).toBeVisible(); // the run is still going
+  await page.click("#stop");
+});
+
+test("Show me one pressed before the samples have loaded still shows one", async ({ page }) => {
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route("**/samples/*.png", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await open(page);
+  await page.click("#sample");
+  await page.waitForTimeout(300);
+  release();
+  await expect(answer(page)).toHaveText(/^[0-9]$/);
+});
+
+test("output names wrap only where they can, and the table fits a phone", async ({ browser }) => {
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    const page = await browser.newPage({ viewport });
+    await open(page);
+    await page.setInputFiles("#own-file", mnist);
+    await page.click("#run");
+    const name = page.locator("#own-result .result-table td.io-name").first();
+    await expect(name).toHaveText("Plus214_Output_0");
+    // No break inside "Plus214" or "Output": only after an underscore, if at all.
+    const lines = await name.evaluate((td) => {
+      const r = document.createRange();
+      const tops = new Map();
+      const walk = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        for (let i = 0; i < n.length; i++) {
+          r.setStart(n, i);
+          r.setEnd(n, i + 1);
+          const top = Math.round(r.getBoundingClientRect().top);
+          tops.set(top, (tops.get(top) || "") + n.data[i]);
+        }
+      }
+      return [...tops.values()];
+    });
+    for (const line of lines.slice(0, -1)) expect(line, `line "${line}" of ${JSON.stringify(lines)}`).toMatch(/_$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await page.close();
+  }
+});

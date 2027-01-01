@@ -1,7 +1,8 @@
-// The goonnx demo's Web Worker. It starts the Go program (compiled to
+// The goonnx demo's Web Worker. It runs the Go program (compiled to
 // WebAssembly), fetches models, and passes one request at a time to Go.
+// The page downloads the program once and sends it to each worker it starts.
 //
-// page -> worker  {id, op, args}
+// page -> worker  {type:"start", program} first, then {id, op, args}
 // worker -> page  {type:"ready", version, kernel}
 //                 {type:"progress", what, loaded, total}
 //                 {type:"result", id, value} | {type:"error", id, message}
@@ -9,12 +10,6 @@
 "use strict";
 
 importScripts("wasm_exec.js");
-
-// The smallest module using a SIMD instruction: valid only where WebAssembly
-// SIMD is supported.
-const SIMD_PROBE = new Uint8Array([
-  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11,
-]);
 
 let stopped = false;
 let busy = null; // the request Go is working on
@@ -103,6 +98,10 @@ async function next() {
 
 self.onmessage = (e) => {
   const r = e.data;
+  if (r && r.type === "start") {
+    start(r.program).catch((err) => stop(`The demo could not start: ${(err && err.message) || err}`));
+    return;
+  }
   if (stopped) {
     post({ type: "error", id: r.id, message: "The demo stopped." });
     return;
@@ -111,9 +110,7 @@ self.onmessage = (e) => {
   next();
 };
 
-async function start() {
-  const simd = WebAssembly.validate(SIMD_PROBE);
-  const bytes = await fetchBytes(simd ? "goonnx-simd.bin" : "goonnx.bin", "program");
+async function start(bytes) {
   const go = new Go();
   const { instance } = await WebAssembly.instantiate(bytes, go.importObject);
   // go.run settles when the Go program ends: after a crash or running out of memory.
@@ -125,5 +122,3 @@ async function start() {
 
 self.addEventListener("error", (e) => stop(String(e.message || e)));
 self.addEventListener("unhandledrejection", (e) => stop(String((e.reason && e.reason.message) || e.reason)));
-
-start().catch((e) => stop(`The demo could not start: ${(e && e.message) || e}`));
