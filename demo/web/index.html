@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>goonnx in your browser</title>
+<meta name="description" content="Draw a digit, read a line of text, or try your own ONNX model. goonnx runs them in this tab, in pure Go compiled to WebAssembly.">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2300758F'/%3E%3Cpath d='M4 11V5h2v6zm3 0V5h2v6zm3 0V5h2v6z' fill='%23fff'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <span class="mark">goonnx</span>
+    <a href="https://github.com/CathalByrneGit/goonnx">GitHub</a>
+  </div>
+  <h1>ONNX models in pure Go, running in this tab.</h1>
+  <p class="privacy">Everything runs in this tab on one thread. Your drawings, images and models are never uploaded.</p>
+  <div id="status" class="status" role="status">Starting goonnx…</div>
+  <div id="fail" class="fail" hidden>
+    <p>The demo could not start. It needs an up-to-date browser and a working connection.</p>
+    <button type="button" id="retry">Try again</button>
+  </div>
+  <p id="restarted" class="notice" role="alert" hidden></p>
+</header>
+
+<main>
+  <section id="digit" aria-labelledby="digit-h">
+    <h2 id="digit-h"><span class="n" aria-hidden="true">1</span>Draw a digit</h2>
+    <div class="digit-grid">
+      <div class="pad">
+        <canvas id="pad" width="280" height="280" aria-label="Drawing area: draw one digit from 0 to 9" role="img"></canvas>
+      </div>
+      <ol id="bars" class="bars" aria-label="How sure the model is of each digit"></ol>
+      <div class="digit-foot">
+        <div class="buttons">
+          <button type="button" id="clear">Clear</button>
+          <button type="button" id="sample">Show me one</button>
+        </div>
+        <p id="answer" class="answer" aria-live="polite">Draw a digit from 0 to 9.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="text" aria-labelledby="text-h">
+    <div class="head">
+      <h2 id="text-h"><span class="n" aria-hidden="true">2</span>Read a line of text</h2>
+      <button type="button" id="load-text">Load the text model, 11 MB</button>
+    </div>
+    <p id="text-progress" class="progress-line" hidden><progress id="text-bar" max="1" value="0"></progress> <span id="text-progress-label"></span></p>
+    <div id="text-body" hidden>
+      <div class="text-inputs">
+        <label for="text-input">Type a line</label>
+        <div class="row">
+          <input id="text-input" type="text" maxlength="60" autocomplete="off" spellcheck="false" value="Hello goonnx 2027">
+          <button type="button" id="read-typed">Read it</button>
+        </div>
+        <label class="file-button" for="text-photo">Choose a photo of one line</label>
+        <input id="text-photo" class="visually-hidden" type="file" accept="image/*">
+      </div>
+      <figure class="text-result" id="text-figure" hidden>
+        <canvas id="text-picture" aria-label="The picture that was read"></canvas>
+        <figcaption>Reads one line at a time. Crop closely for the best result.</figcaption>
+      </figure>
+      <p id="text-answer" class="answer" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="own" aria-labelledby="own-h">
+    <div class="head">
+      <h2 id="own-h"><span class="n" aria-hidden="true">3</span>Try your own model</h2>
+      <label class="file-button" for="own-file">Choose an .onnx file</label>
+      <input id="own-file" class="visually-hidden" type="file" accept=".onnx">
+    </div>
+    <div id="drop" class="drop">Or drop an .onnx file here. It stays in this tab.</div>
+    <p id="own-message" class="answer" aria-live="polite"></p>
+    <div id="own-report" hidden>
+      <h3 id="own-title" class="own-title"></h3>
+      <p id="own-summary" class="summary"></p>
+      <div class="io">
+        <div>
+          <h4>Inputs</h4>
+          <div id="own-inputs"></div>
+        </div>
+        <div>
+          <h4>Outputs</h4>
+          <ul id="own-outputs" class="plain"></ul>
+        </div>
+      </div>
+      <details>
+        <summary>Operators</summary>
+        <ul id="own-ops" class="ops"></ul>
+      </details>
+      <details id="own-meta-box" hidden>
+        <summary>Metadata</summary>
+        <dl id="own-meta"></dl>
+      </details>
+      <div class="buttons run-row">
+        <button type="button" id="run" class="primary">Run</button>
+        <button type="button" id="stop" hidden>Stop</button>
+      </div>
+      <div id="own-result" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>goonnx <span id="version">…</span>, kernel <span id="kernel">…</span>. Speeds are for this browser, on one thread.</p>
+  <ul class="links">
+    <li><a href="https://github.com/CathalByrneGit/goonnx">Source code</a></li>
+    <li><a href="models/LICENSES.md">Model licences</a></li>
+  </ul>
+  <p>Install: <code>go install github.com/CathalByrneGit/goonnx/cmd/goonnx@latest</code></p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

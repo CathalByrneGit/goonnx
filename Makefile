@@ -1,7 +1,7 @@
 PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
 LDFLAGS := -s -w
 
-.PHONY: build test test-wasm demo dist $(PLATFORMS)
+.PHONY: build test test-wasm demo demo-e2e dist $(PLATFORMS)
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/goonnx ./cmd/goonnx
@@ -38,6 +38,10 @@ demo:
 	cp demo/models/mnist.onnx demo/models/LICENSES.md $(SITE)/models/
 	gzip -9 -n -c $(TEXT_MODEL) > $(SITE)/models/text.bin
 	@ls -l $(SITE)/*.bin $(SITE)/models/text.bin
+
+# Browser tests for the built demo (Playwright, Chromium).
+demo-e2e: demo
+	cd demo/e2e && npm ci --no-audit --no-fund && npx playwright test --trace off
 
 # Static binaries for every platform (no cgo anywhere).
 dist: $(PLATFORMS)
