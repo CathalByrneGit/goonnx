@@ -1,0 +1,3 @@
+model,decode_ms,int4_pct,grouped_change_pct,grouped_wins,scan_pct
+smol,90.61,91.24,7.23,3,2.81
+transcribe,60.75,90.19,2.7,2,4.48
