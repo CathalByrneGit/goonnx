@@ -1,8 +1,11 @@
 package goonnx
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
-
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,15 +94,50 @@ func TestDecodeLocality(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(out, ref.Greedy[0])
-			for key := range x {
-				if strings.HasPrefix(key, "past_") {
-					present := strings.Replace(key, "past_key_values", "present", 1)
-					if name == "transcribe" {
-						present = strings.Replace(key, "past", "present", 1)
+			advance := func(out map[string]*Tensor) {
+				for key := range x {
+					if strings.HasPrefix(key, "past_") {
+						present := strings.Replace(key, "past_key_values", "present", 1)
+						if name == "transcribe" {
+							present = strings.Replace(key, "past", "present", 1)
+						}
+						x[key] = out[present]
 					}
-					x[key] = out[present]
 				}
 			}
+			if os.Getenv("GOONNX_DECODE_REPLAY") == "1" {
+				digest := sha256.New()
+				hashFloats := func(data []float32) {
+					buf := make([]byte, 0, len(data)*4)
+					for _, v := range data {
+						buf = binary.LittleEndian.AppendUint32(buf, math.Float32bits(v))
+					}
+					digest.Write(buf)
+				}
+				hashFloats(out["logits"].F)
+				var durations []int64
+				for step := 1; step < len(ref.Greedy); step++ {
+					advance(out)
+					set(ref.Greedy[step-1:step], len(ref.Prompt)+step-1)
+					begin := time.Now()
+					out, err = m.Run(x)
+					durations = append(durations, time.Since(begin).Nanoseconds())
+					if err != nil {
+						t.Fatal(err)
+					}
+					check(out, ref.Greedy[step])
+					hashFloats(out["logits"].F)
+				}
+				for _, key := range slices.Sorted(maps.Keys(out)) {
+					if strings.HasPrefix(key, "present") {
+						hashFloats(out[key].F)
+					}
+				}
+				raw, _ := json.Marshal(durations)
+				t.Logf("decode,%s,%x,%s", name, digest.Sum(nil), raw)
+				return
+			}
+			advance(out)
 			set(ref.Greedy[:1], len(ref.Prompt))
 			type call struct {
 				n    *node

@@ -1,5 +1,7 @@
 # Phase 10 entry assessment
 
+The [AVX2 follow-up](avx2/README.md) accelerated the existing packed arithmetic on both decoders without changing precision.
+
 **Defer the broader precision study.** The current single-token INT4 path dominates both decoder profiles. This probe found no consistent benefit from reusing weights sooner. It does not establish a bandwidth limit. Keep the existing precision and prioritize profiling the packed dot product, zero-point correction and scaling on dedicated hardware.
 
 | Decoder | Packed calls | Packed weights | Median step | INT4 share | Grouped time change | Grouped wins |

@@ -183,8 +183,8 @@ func nbitsBlocks(y, x []float32, weights []byte, scales []float32, zp, bias *Ten
 	})
 }
 
-// nibbleDot is the dot product of a with the 4-bit values packed in w.
-func nibbleDot(a []float32, w []byte) float32 {
+// nibbleDotScalar is the dot product of a with the 4-bit values packed in w.
+func nibbleDotScalar(a []float32, w []byte) float32 {
 	var s0, s1, s2, s3 float32
 	l := 0
 	for ; l+2 <= len(w) && 2*l+4 <= len(a); l += 2 {
