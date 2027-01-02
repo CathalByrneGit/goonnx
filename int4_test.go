@@ -1,6 +1,7 @@
 package goonnx
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 	"testing"
@@ -31,6 +32,24 @@ func TestNibbleDotOrder(t *testing.T) {
 			if math.Float32bits(want) != math.Float32bits(got) && !(math.IsNaN(float64(want)) && math.IsNaN(float64(got))) {
 				t.Fatalf("length %d trial %d got %v want %v", n, trial, got, want)
 			}
+		}
+	}
+}
+
+func BenchmarkNibbleDot(b *testing.B) {
+	for _, n := range []int{32, 64} {
+		x := benchTensor(1, n).F
+		w := make([]byte, n/2)
+		rand.New(rand.NewSource(42)).Read(w)
+		for _, op := range []struct {
+			name string
+			fn   func([]float32, []byte) float32
+		}{{"scalar", nibbleDotScalar}, {"dispatch", nibbleDot}} {
+			b.Run(fmt.Sprintf("%d/%s", n, op.name), func(b *testing.B) {
+				for i := 0; i < b.N; i++ {
+					op.fn(x, w)
+				}
+			})
 		}
 	}
 }

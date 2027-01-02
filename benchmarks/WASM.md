@@ -1,5 +1,7 @@
 # WebAssembly SIMD kernel
 
+The [packed INT4 study](phase10/portable/README.md) covers the SIMD decoder path for SmolLM2 and Transcribe.
+
 goonnx builds for WebAssembly (`GOOS=js GOARCH=wasm`) with no changes. Without help, matrix multiplication there uses the portable Go kernel. `kernel_wasm.go` adds a 4×16 GEMM micro-kernel written with Go's experimental `simd/archsimd` package. It is compiled only when all three hold:
 
 - the target is WebAssembly,
